@@ -9,6 +9,7 @@ import { replyWindow } from "@/lib/broadcast-reach";
 import { PlatformIcon } from "@/components/platform-icon";
 import { ContactAvatar } from "@/components/inbox/contact-avatar";
 import { MessageAttachments } from "@/components/inbox/message-attachments";
+import { TemplatePicker } from "@/components/inbox/template-picker";
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENT_BYTES } from "@/lib/inbox-upload";
 import { profileUrl } from "@/lib/profile-link";
 import type { InboxAttachment } from "@/lib/inbox-messages";
@@ -477,9 +478,18 @@ export function MessageThread({
               {reply.mode === "human_agent"
                 ? `They last wrote ${daysAgo(lastInbound, now)}. Instagram still lets you reply personally until ${new Date(reply.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}. Only your own answer, no offers or promotions.`
                 : reply.reason === "needs_template"
-                ? `They last wrote ${daysAgo(lastInbound, now)}. WhatsApp only allows an approved template now; send it from Kaafila admin.`
+                ? `They last wrote ${daysAgo(lastInbound, now)}. WhatsApp only allows an approved template now.${conversation?.contacts?.is_subscribed === false ? " This person opted out, so nothing can be sent." : ""}`
                 : `They last wrote ${daysAgo(lastInbound, now)}. Instagram allows no reply until they write again.`}
             </p>
+          )}
+          {reply?.mode === "closed" && reply.reason === "needs_template" && conversation && conversation.contacts?.is_subscribed !== false && (
+            <div className="mb-3">
+              <TemplatePicker
+                conversationId={conversation.id}
+                contactName={contactName}
+                onSent={(m) => setMessages((prev) => [...prev, m as Message])}
+              />
+            </div>
           )}
           {(file || fileError) && (
             <div className="mb-2 flex items-center gap-2 text-xs">
