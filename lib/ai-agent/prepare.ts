@@ -19,6 +19,7 @@ import {
 import { istTime, transcript, type ChatLine } from "./chat";
 import type { AgentAnswer, BrainInput } from "./brain";
 import { whatsappNumber } from "@/lib/profile-link";
+import { numberRule } from "./ask-number";
 import { notesText, renderTeamNotes, signOffFor, type TeamNote } from "./team-notes";
 
 export const ALLOWED_HOSTS = ["kaafila.club", "instagram.com", "wa.me", "apps.apple.com", "play.google.com"];
@@ -80,7 +81,8 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
     `Platform: ${s.platform}${s.channelUsername ? ` (account @${s.channelUsername})` : ""}`,
     s.platform === "whatsapp"
       ? `Channel rule: WhatsApp. We already have their number${theirNumber ? ` (${theirNumber})` : ""}. Never ask for it; when the team must step in, say our team will call them on this number.`
-      : "Channel rule: Instagram/Facebook. When the team must step in, ask once for their number so the team can call them, and give ours.",
+      : "Channel rule: Instagram/Facebook. The team can only call them if they share their number.",
+    s.platform === "whatsapp" ? "" : numberRule(s.chat, indianNumbers(theirText).length > 0),
     `Their name on ${s.platform}: ${s.contactName ?? "unknown"}`,
     s.adTitle ? `They came from the Meta ad "${s.adTitle}"` : s.adId ? "They came from one of our Meta ads" : "Not from a known ad",
     tripKb?.name ? `Trip this chat is about: ${tripKb.name}` : "No trip matched yet",
