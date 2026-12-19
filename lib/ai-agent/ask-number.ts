@@ -9,7 +9,7 @@ export const MAX_ASKS = 3;
 
 /** "share your WhatsApp number", "apna number bhej do", "what's your number?" in one of our messages. */
 const ASK =
-  /\b(?:share|send|give|drop|leave|have|get|tell|confirm|what(?:['’]?s| is))\b[^.?!\n]{0,40}\b(?:number|no\.|contact)\b|\b(?:apna|aapka|apka)\b[^.?!\n]{0,30}\bnumber\b/i;
+  /\b(?:share|send|give|drop|leave|have|get|tell|confirm|what(?:['’]?s| is))\b[^.?!\n]{0,40}\b(?:number|no\.|contact)\b|\b(?:apna|aapka|apka)\b[^.?!\n]{0,30}\bnumber\b|\bnumber\s+(?:share|send|bhej|bata|de|do|dena|mil)\w*\b/i;
 
 /** Pure: how many of our messages so far asked for their number. */
 export function timesAsked(chat: ChatLine[]): number {

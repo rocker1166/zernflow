@@ -13,11 +13,13 @@ describe("asking for their number", () => {
         line("us", "Could you please share your mobile number?"),
         line("us", "What's your number? We'll call you."),
         line("us", "Happy to talk it through too! Call or WhatsApp us on +91 62396 89033."),
+        line("us", "WhatsApp number share kar do, hamari team details bhej degi."),
         line("us", "Our team will call you on this number soon."),
+        line("us", "We'll call you on this number to share the details."),
         line("us", "Breakfast and dinner are included every day."),
         line("them", "can you share your number"),
       ])
-    ).toBe(4);
+    ).toBe(5);
   });
 
   it("asks until they give it, three times at most", () => {
