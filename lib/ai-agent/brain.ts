@@ -37,6 +37,8 @@ export interface AgentAnswer {
   confidence: number;
   missing_fact: string;
   sources: string[];
+  /** Slug of the trip whose itinerary PDF they asked for, or empty. */
+  pdf?: string;
 }
 
 const S = (description?: string) => ({ type: "STRING", ...(description ? { description } : {}) });
@@ -71,6 +73,7 @@ const ANSWER_SCHEMA = {
       description: "0 to 1: how sure you are that every fact in the reply is in the facts and fits the question.",
     },
     missing_fact: S("A fact they asked for that is not in the facts or knowledge base. Empty if none."),
+    pdf: S("Slug of the trip whose itinerary PDF to attach, only when they asked for the itinerary, plan, details or PDF. Else empty."),
     sources: {
       type: "ARRAY",
       items: S(),
@@ -78,8 +81,8 @@ const ANSWER_SCHEMA = {
         "Before writing the reply: each fact you will state, with the exact line of trip_facts or the knowledge base it comes from. A fact with no line must not be in the reply.",
     },
   },
-  required: ["reply", "intent", "stage", "handoff", "handoff_reason", "lead", "confidence", "missing_fact", "sources"],
-  propertyOrdering: ["intent", "stage", "missing_fact", "sources", "handoff", "handoff_reason", "lead", "confidence", "reply"],
+  required: ["reply", "intent", "stage", "handoff", "handoff_reason", "lead", "confidence", "missing_fact", "sources", "pdf"],
+  propertyOrdering: ["intent", "stage", "missing_fact", "sources", "handoff", "handoff_reason", "lead", "confidence", "pdf", "reply"],
 };
 
 const INSTRUCTIONS = `You answer Instagram, Facebook and WhatsApp messages for Kaafila, a group-travel company in India, as the Kaafila team.

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { tag } from "@/lib/ai-agent/run";
+import { sendDraftItineraries } from "@/lib/ai-agent/itinerary";
+import { createZernioClient } from "@/lib/zernio-client";
 
 /**
  * POST /api/v1/ai-replies/:id  { status: "sent" | "dismissed", edited? }
@@ -28,7 +30,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     })
     .eq("id", id)
     .eq("status", "draft")
-    .select("workspace_id, contact_id, conversation_id, handoff")
+    .select("workspace_id, contact_id, conversation_id, handoff, messages")
     .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   if (!row) return NextResponse.json({ error: "This draft was already handled." }, { status: 409 });
@@ -38,5 +40,30 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       answered: status === "sent",
     }).catch((err) => console.error("AI tag update failed:", err));
   }
-  return NextResponse.json({ ok: true });
+  const failedPdfs = status === "sent" ? await attachDraftPdfs(supabase, row) : [];
+  return NextResponse.json({ ok: true, failedPdfs });
+}
+
+/** A sent draft that links to a trip gets the trip's PDF too, like the agent's own replies. Never throws. */
+async function attachDraftPdfs(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  row: { workspace_id: string; conversation_id: string; messages: unknown }
+): Promise<string[]> {
+  try {
+    const [{ data: conv }, { data: ws }] = await Promise.all([
+      supabase.from("conversations").select("late_conversation_id, channels(late_account_id)").eq("id", row.conversation_id).single(),
+      supabase.from("workspaces").select("late_api_key_encrypted").eq("id", row.workspace_id).single(),
+    ]);
+    const accountId = (conv?.channels as { late_account_id: string } | null)?.late_account_id;
+    if (!conv?.late_conversation_id || !accountId || !ws?.late_api_key_encrypted) return [];
+    return await sendDraftItineraries(
+      supabase,
+      createZernioClient(ws.late_api_key_encrypted),
+      { conversationId: row.conversation_id, lateConversationId: conv.late_conversation_id, accountId },
+      (row.messages as string[] | null) ?? []
+    );
+  } catch (err) {
+    console.error("Draft itinerary failed:", err);
+    return [];
+  }
 }

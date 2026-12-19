@@ -28,6 +28,8 @@ export function AiDraft({
   const [draft, setDraft] = useState<AiReply | null>(null);
   const [busy, setBusy] = useState<"send" | "dismiss" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The text went out, but the trip's PDF did not. */
+  const [pdfNotice, setPdfNotice] = useState<{ conversationId: string; text: string } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -51,17 +53,25 @@ export function AiDraft({
     };
   }, [conversationId, refreshKey]);
 
-  if (!draft) return null;
+  if (!draft) {
+    return pdfNotice?.conversationId === conversationId ? (
+      <p className="mb-3 flex items-start gap-1.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200">
+        <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+        {pdfNotice.text}
+      </p>
+    ) : null;
+  }
   const bubbles = (draft.messages as string[] | null) ?? [];
   if (bubbles.length === 0) return null;
   const notes = (draft.notes ?? []).filter(Boolean);
 
   async function settle(status: "sent" | "dismissed", edited = false) {
-    await fetch(`/api/v1/ai-replies/${draft!.id}`, {
+    const res = await fetch(`/api/v1/ai-replies/${draft!.id}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ status, edited }),
     });
+    return (await res.json().catch(() => ({}))) as { failedPdfs?: string[] };
   }
 
   async function send() {
@@ -81,7 +91,8 @@ export function AiDraft({
         }
         sent.push(await res.json());
       }
-      await settle("sent");
+      const { failedPdfs } = await settle("sent");
+      if (failedPdfs?.length) setPdfNotice({ conversationId, text: `The message went out, but this PDF did not. Attach it by hand: ${failedPdfs.join(", ")}` });
       onSent(sent);
       setDraft(null);
     } catch (err) {

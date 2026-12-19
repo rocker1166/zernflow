@@ -4,7 +4,7 @@
  *   GEMINI_API_KEY=... npx tsx scripts/ai-agent-try.ts <kb-dir> <tests.json> [case-name-filter]
  */
 import { readFileSync } from "node:fs";
-import { prepare, review } from "../lib/ai-agent/prepare";
+import { attachPdfs, prepare, review } from "../lib/ai-agent/prepare";
 import { askBrain } from "../lib/ai-agent/brain";
 import { withSignOff } from "../lib/ai-agent/team-notes";
 import { decideReply, type ChatLine } from "../lib/ai-agent/chat";
@@ -19,6 +19,8 @@ type Case = {
   platform?: string;
   /** Slack team notes to try, as [scope, text]. */
   notes?: Array<[string, string]>;
+  /** Trip slugs whose itinerary PDF this chat already got. */
+  sentPdfs?: string[];
   /** WhatsApp: their number as the sender id, e.g. 919800000000 */
   waNumber?: string;
 };
@@ -56,15 +58,18 @@ async function main() {
       botTexts: new Set(),
       now,
       followUp: false,
+      sentPdfs: c.sentPdfs,
       teamNotes: (c.notes ?? []).map(([scope, text], i) => ({ id: i + 1, scope, text, added_by: null, created_at: new Date(now).toISOString() })),
     });
     const res = await askBrain(p.input);
     const a = res.answer;
+    const pdfs = attachPdfs(a, p);
     a.reply = withSignOff(a.reply, p.signOff);
-    const problems = review(a, p);
+    const problems = review(a, p, pdfs);
     console.log(`\n=== ${c.name} [${platform}]  (live agent would answer: ${d.answer ? "yes" : `no, ${(d as { reason: string }).reason}`})`);
     for (const [from, text] of c.chat) console.log(`  ${from.toUpperCase().padEnd(4)} ${text}`);
     for (const b of a.reply) console.log(`  AI   ${b.replace(/\n/g, "\n       ")}`);
+    for (const f of pdfs) console.log(`  PDF  ${f.name}`);
     console.log(
       `  -> intent ${a.intent}, stage ${a.stage}, handoff ${a.handoff}${a.handoff_reason ? ` (${a.handoff_reason})` : ""}, confidence ${a.confidence}${a.lead.phone ? `, phone ${a.lead.phone}` : ""}`
     );

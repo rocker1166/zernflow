@@ -19,7 +19,8 @@ import {
   type ZernioMessage,
 } from "./chat";
 import { bookingUrl } from "./trip-facts";
-import { prepare, review } from "./prepare";
+import { attachPdfs, prepare, review } from "./prepare";
+import { sendItinerary, sentItineraries, type Itinerary, type SendTarget } from "./itinerary";
 import { alertsOn, sendTeamAlert, type AlertInput } from "./team-alert";
 import { postLeadTurn, type LeadTurn } from "./slack-leads";
 import { askBrain, BrainBusyError, type AgentAnswer } from "./brain";
@@ -165,6 +166,7 @@ export async function runAiJob(
     now,
     followUp: kind === "follow_up",
     teamNotes: await loadTeamNotes(supabase, conv.workspace_id),
+    sentPdfs: await sentItineraries(supabase, conv.id),
   });
   const tripKey = prepared.tripKey;
 
@@ -192,8 +194,9 @@ export async function runAiJob(
   }
 
   // Our contact line on every Instagram/Facebook reply; the guard checks it with the rest.
+  const pdfs = attachPdfs(answer, prepared);
   answer.reply = withSignOff(answer.reply, prepared.signOff);
-  const problems = review(answer, prepared);
+  const problems = review(answer, prepared, pdfs);
 
   const base = {
     workspace_id: conv.workspace_id,
@@ -229,6 +232,7 @@ export async function runAiJob(
     });
   }
 
+  let failedPdfs: string[] = [];
   const slackTurn = (status: LeadTurn["status"]) =>
     postLeadTurn(supabase, {
       conversationId: conv.id,
@@ -242,6 +246,8 @@ export async function runAiJob(
       answer,
       status,
       problems,
+      pdfs: pdfs.map((p) => p.name),
+      failedPdfs,
     });
 
   if (answer.reply.length === 0) {
@@ -277,12 +283,22 @@ export async function runAiJob(
     .select("id")
     .single();
   try {
-    await sendBubbles(supabase, zernio, {
+    const sent = await sendBubbles(supabase, zernio, {
       conversationId: conv.id,
       lateConversationId: conv.late_conversation_id,
       accountId: channel.late_account_id,
       bubbles: answer.reply,
+      pdfs,
     });
+    failedPdfs = sent.failedPdfs;
+    if (row && failedPdfs.length) {
+      // Keep what really went out, so our own words are never read as a team member's.
+      answer.reply = sent.texts;
+      await supabase
+        .from("ai_replies")
+        .update({ messages: sent.texts as unknown as Json, notes: [...base.notes, `PDF not sent: ${failedPdfs.join(", ")}`] })
+        .eq("id", row.id);
+    }
   } catch (err) {
     if (row) {
       await supabase
@@ -380,14 +396,19 @@ async function automationTexts(supabase: Db, conversationId: string): Promise<Se
   return out;
 }
 
-/** Sends the bubbles one by one, a moment apart, and keeps a copy in messages. */
+/**
+ * Sends the bubbles one by one, a moment apart, and keeps a copy in messages. PDFs go before the last bubble, so the
+ * reply still ends with our question. A PDF that can't go out never stops the reply: they get a line saying so.
+ */
 export async function sendBubbles(
   supabase: Db,
   zernio: Zernio,
-  args: { conversationId: string; lateConversationId: string; accountId: string; bubbles: string[] }
-) {
-  for (const [i, text] of args.bubbles.entries()) {
-    if (i > 0) await new Promise((r) => setTimeout(r, 1500));
+  args: SendTarget & { bubbles: string[]; pdfs?: Itinerary[] }
+): Promise<{ texts: string[]; failedPdfs: string[] }> {
+  const texts: string[] = [];
+  const failedPdfs: string[] = [];
+  const sendText = async (text: string) => {
+    if (texts.length) await new Promise((r) => setTimeout(r, 1500));
     const res = await zernio.messages.sendInboxMessage({
       path: { conversationId: args.lateConversationId },
       body: { accountId: args.accountId, message: text },
@@ -401,11 +422,27 @@ export async function sendBubbles(
       platform_message_id: sent?.data?.messageId ?? null,
       status: "sent",
     });
+    texts.push(text);
+  };
+  const pdfAt = Math.max(1, args.bubbles.length - 1);
+  for (const [i, text] of args.bubbles.entries()) {
+    await sendText(text);
+    if (i + 1 !== pdfAt) continue;
+    for (const pdf of args.pdfs ?? []) {
+      try {
+        await sendItinerary(supabase, zernio, args, pdf);
+      } catch (err) {
+        console.error(`Itinerary ${pdf.slug} not sent:`, err instanceof Error ? err.message : err);
+        failedPdfs.push(pdf.name);
+      }
+    }
+    if (failedPdfs.length) await sendText("The PDF isn't going through here right now. You can see the full day-by-day plan on our trip page.");
   }
   await supabase
     .from("conversations")
-    .update({ last_message_at: new Date().toISOString(), last_message_preview: args.bubbles[args.bubbles.length - 1].slice(0, 100) })
+    .update({ last_message_at: new Date().toISOString(), last_message_preview: texts[texts.length - 1].slice(0, 100) })
     .eq("id", args.conversationId);
+  return { texts, failedPdfs };
 }
 
 /** The AI agent's own tags (source 'ai'), shown in the Inbox filter "AI agent". */

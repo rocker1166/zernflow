@@ -33,6 +33,10 @@ export async function POST(request: NextRequest) {
   const platform = form.get("platform")?.toString() || "instagram";
   const check = checkAttachment(file.type, file.size, platform);
   if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 });
+  // A comment reward is a private reply, which does not take documents.
+  if (check.kind === "file" && platform !== "whatsapp") {
+    return NextResponse.json({ error: "A comment reward can't be a PDF. Use an image, video or audio file." }, { status: 400 });
+  }
 
   const { data: workspace } = await supabase
     .from("workspaces")

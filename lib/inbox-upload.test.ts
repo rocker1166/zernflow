@@ -8,9 +8,11 @@ describe("checkAttachment", () => {
     expect(checkAttachment("audio/mpeg", 1000, "instagram")).toEqual({ ok: true, kind: "audio" });
   });
 
-  it("only lets WhatsApp send PDFs", () => {
-    expect(checkAttachment("application/pdf", 1000, "whatsapp")).toEqual({ ok: true, kind: "file" });
-    const r = checkAttachment("application/pdf", 1000, "instagram");
+  it("sends PDFs on WhatsApp, Instagram and Facebook only", () => {
+    for (const p of ["whatsapp", "instagram", "facebook"]) {
+      expect(checkAttachment("application/pdf", 1000, p)).toEqual({ ok: true, kind: "file" });
+    }
+    const r = checkAttachment("application/pdf", 1000, "telegram");
     expect(r.ok).toBe(false);
   });
 

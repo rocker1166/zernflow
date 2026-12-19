@@ -12,7 +12,10 @@ const VIDEO = ["video/mp4", "video/mpeg", "video/quicktime", "video/webm", "vide
 const AUDIO = ["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/webm", "audio/x-m4a"];
 const PDF = ["application/pdf"];
 
-/** Browsers file input accept string. Documents are WhatsApp-only, so the picker shows them for all and the server explains. */
+/** Meta's three apps take a PDF (up to 25 MB). */
+const PDF_PLATFORMS = ["whatsapp", "instagram", "facebook"];
+
+/** Browsers file input accept string. Not every platform takes documents, so the picker shows them for all and the server explains. */
 export const ATTACHMENT_ACCEPT = [...IMAGE, ...VIDEO, ...AUDIO, ...PDF].join(",");
 
 export type AttachmentCheck = { ok: true; kind: AttachmentKind } | { ok: false; error: string };
@@ -33,8 +36,8 @@ export function checkAttachment(contentType: string, size: number, platform: str
           : null;
   if (!kind) return { ok: false, error: "That file type can't be sent. Use an image, video, audio file or PDF." };
 
-  if (kind === "file" && platform !== "whatsapp") {
-    return { ok: false, error: "Only WhatsApp can receive documents. Send an image, video or audio file instead." };
+  if (kind === "file" && !PDF_PLATFORMS.includes(platform)) {
+    return { ok: false, error: "Only WhatsApp, Instagram and Facebook can receive a PDF. Send an image, video or audio file instead." };
   }
   return { ok: true, kind };
 }

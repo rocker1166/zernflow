@@ -25,6 +25,9 @@ export interface LeadTurn {
   /** sent, draft (waits in the Inbox), held (the guard stopped it), skipped */
   status: "sent" | "draft" | "held" | "skipped";
   problems: string[];
+  /** File names of the itinerary PDFs that go with the reply, and the ones the platform refused. */
+  pdfs?: string[];
+  failedPdfs?: string[];
 }
 
 export function isLead(t: Pick<LeadTurn, "answer" | "slackThreadTs">): boolean {
@@ -72,7 +75,12 @@ export function turnLine(t: LeadTurn): string {
         : t.status === "draft"
           ? "*AI draft waiting in ZernFlow:*"
           : "*AI said nothing.*";
-  return [`*They:* ${esc(t.theirMessage || "(no text)")}`, head, said].filter(Boolean).join("\n");
+  const failed = t.failedPdfs ?? [];
+  const files = [
+    ...(t.pdfs ?? []).filter((n) => !failed.includes(n)).map((n) => `:paperclip: ${esc(n)}`),
+    ...failed.map((n) => `:warning: The PDF did not go through, please send it by hand: ${esc(n)}`),
+  ].join("\n");
+  return [`*They:* ${esc(t.theirMessage || "(no text)")}`, head, said, files].filter(Boolean).join("\n");
 }
 
 export async function postLeadTurn(db: Db, t: LeadTurn): Promise<void> {

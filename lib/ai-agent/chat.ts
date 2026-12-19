@@ -53,11 +53,20 @@ export type ChatDecision =
   | { answer: true; lastInboundAt: number; unanswered: ChatLine[] }
   | { answer: false; reason: "empty" | "answered" | "team_active" | "window_closed" | "no_text" };
 
+/** A file of ours sent together with an automatic message (the itinerary PDF goes out between two bubbles). */
+const SAME_REPLY_MS = 90_000;
+
 /** True when this message of ours was written by a person on the team (not an automation). */
 export function isTeamMessage(chat: ChatLine[], index: number, botTexts: Set<string>): boolean {
   const line = chat[index];
   if (line.from !== "us") return false;
   if (line.text && botTexts.has(normalizeText(line.text))) return false;
+  if (line.media.length) {
+    const withBot = [chat[index - 1], chat[index + 1]].some(
+      (n) => n?.from === "us" && n.text && botTexts.has(normalizeText(n.text)) && Math.abs(n.at - line.at) < SAME_REPLY_MS
+    );
+    if (withBot) return false;
+  }
   for (let i = index - 1; i >= 0; i--) {
     if (chat[i].from === "them") return line.at - chat[i].at > AUTO_REPLY_GAP_MS;
   }
