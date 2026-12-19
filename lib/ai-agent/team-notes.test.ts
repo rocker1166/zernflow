@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { listNotes, notesText, renderTeamNotes, signOffFor, withSignOff, type TeamNote } from "./team-notes";
 import { checkReply } from "./guard";
+import { isInstruction } from "./instruction";
+import { asRule } from "./slack-chat";
 
 const note = (id: number, scope: string, text: string): TeamNote => ({
   id,
@@ -56,6 +58,50 @@ describe("team notes", () => {
     expect(checkReply(["Bring a friend and you both get ₹500 off (a small discount)."], base)).toEqual([]);
     expect(checkReply(["Get 10% off today"], base)).toContain("mentions a % discount or coupon");
     expect(checkReply(["Use coupon KASH"], base)).toContain("mentions a % discount or coupon");
+  });
+
+  // 19 Dec 2026: this exact note was saved as the closing line and customers got it word for word.
+  const LEAKED =
+    'Always add this message to the second message in replies to leads: "We have ₹1,000 off on bookings right now. You can also call or WhatsApp us on +91 62396 89033."';
+
+  it("an instruction is never a closing line: saved as a rule, skipped if stored, held by the guard", () => {
+    expect(asRule({ scope: "sign_off", text: LEAKED })).toEqual({ scope: "global", text: LEAKED });
+    expect(asRule({ scope: "sign_off", text: "Any questions? Call us on +91 62396 89033." }).scope).toBe("sign_off");
+    expect(signOffFor("instagram", routing, [note(1, "sign_off", "Good line"), note(2, "sign_off", LEAKED)])).toBe("Good line");
+    expect(signOffFor("instagram", routing, [note(2, "sign_off", LEAKED)])).toBe(routing.signOff.instagram);
+    expect(checkReply([`Single occupancy is ₹32,999.\n\n${LEAKED}`], { allowedAmounts: new Set([32999, 1000]), allowedHosts: [] })).toEqual([
+      "shows our own instructions to the customer",
+    ]);
+  });
+
+  it("tells instructions from words for customers", () => {
+    for (const t of [
+      "Always mention the ₹1,000 offer",
+      "Don't say anything about GST",
+      "From now on, ask for their number in the second message",
+      "Please include this line at the end: Call us!",
+      "Send this to all leads: hello",
+      "End every reply with a smile",
+      "Reply to leads within the hour",
+    ])
+      expect(isInstruction(t), t).toBe(true);
+    for (const t of [
+      "Happy to talk it through too! Call or WhatsApp us on +91 62396 89033.",
+      "Always happy to help! Call us.",
+      "Tell us your dates and we'll help.",
+      "Ask us anything!",
+      "Send us a message before you pay and our team will apply it.",
+      "If you have any questions, WhatsApp us.",
+      "Don't hesitate to call us.",
+      "Message us before you pay so our team can apply the offer.",
+      "We'll send the full itinerary to you there.",
+    ])
+      expect(isInstruction(t), t).toBe(false);
+  });
+
+  it("no second contact line when the last bubble already gives our number", () => {
+    const last = "You can also call or WhatsApp us on +91 62396 89033.";
+    expect(withSignOff(["a", last], "Call or WhatsApp us on +91 62396 89033, any day.")).toEqual(["a", last]);
   });
 
   it("lists notes for Slack and joins their text for the guard", () => {

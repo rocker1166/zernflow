@@ -228,8 +228,8 @@ const SLACK_SCHEMA = {
       items: {
         type: "OBJECT",
         properties: {
-          scope: { type: "STRING", description: "'global', a trip key from the list, or 'sign_off' for the closing line" },
-          text: { type: "STRING", description: "The rule or fact as one clear standalone instruction, with exact numbers" },
+          scope: { type: "STRING", description: "'global', a trip key from the list, or 'sign_off' only for the closing line's own words" },
+          text: { type: "STRING", description: "The rule or fact as one clear standalone instruction, with exact numbers. For 'sign_off': only the exact words customers see" },
         },
         required: ["scope", "text"],
       },

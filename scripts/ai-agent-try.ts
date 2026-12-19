@@ -17,6 +17,8 @@ type Case = {
   teamHoursAgo?: number;
   /** instagram (default), facebook or whatsapp */
   platform?: string;
+  /** Slack team notes to try, as [scope, text]. */
+  notes?: Array<[string, string]>;
   /** WhatsApp: their number as the sender id, e.g. 919800000000 */
   waNumber?: string;
 };
@@ -54,6 +56,7 @@ async function main() {
       botTexts: new Set(),
       now,
       followUp: false,
+      teamNotes: (c.notes ?? []).map(([scope, text], i) => ({ id: i + 1, scope, text, added_by: null, created_at: new Date(now).toISOString() })),
     });
     const res = await askBrain(p.input);
     const a = res.answer;

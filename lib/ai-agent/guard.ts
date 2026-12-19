@@ -4,6 +4,7 @@
  */
 
 import { otherNumbers } from "@/lib/phone";
+import { hasTeamTalk } from "./instruction";
 
 export interface GuardInput {
   /** Every rupee amount that appears in the trip facts or the knowledge base. */
@@ -54,6 +55,7 @@ export function checkReply(bubbles: string[], input: GuardInput): string[] {
     const host = m[1].toLowerCase().replace(/^www\./, "");
     if (!input.allowedHosts.some((h) => host === h || host.endsWith(`.${h}`))) problems.push(`link to ${host}`);
   }
+  if (hasTeamTalk(all)) problems.push("shows our own instructions to the customer");
   if (/free\s+cancell?ation/i.test(all)) problems.push('says "free cancellation"');
   if (/\b(as an ai|language model|i am an ai|i'm an ai|chatbot)\b/i.test(all)) problems.push("talks about being an AI");
   const claim = all.replace(NOT_GUARANTEED, "").match(/\b(completely safe|100% safe|totally safe|guarantee[ds]?|(?:most|lots|many|plenty) (?:of )?(?:our |the )?(?:solo |female |women )*(?:group|travell?ers|people|women|girls)|always (?:reachable|available|online)|anytime|24\s*[x*\/]\s*7|round the clock)\b/i);

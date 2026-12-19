@@ -10,6 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
 import { createZernioClient } from "@/lib/zernio-client";
 import { askSlack } from "./brain";
+import { isInstruction } from "./instruction";
 import { loadKnowledge } from "./knowledge";
 import { SIGN_OFF_SCOPE, addTeamNote, listNotes, loadTeamNotes, removeTeamNotes, type TeamNote } from "./team-notes";
 import { readChat } from "./run";
@@ -29,12 +30,13 @@ export interface SlackAsk {
   user?: string | null;
 }
 
-const SYSTEM = `You are Kaafila's AI DM agent. You answer Instagram, Facebook and WhatsApp messages from people who see Kaafila's travel ads, and now a person on the Kaafila team is asking you something in Slack.
+export const SLACK_SYSTEM = `You are Kaafila's AI DM agent. You answer Instagram, Facebook and WhatsApp messages from people who see Kaafila's travel ads, and now a person on the Kaafila team is asking you something in Slack.
 - Answer from the data below only. Numbers come from the data; never estimate one. If the data doesn't show it, say so.
 - Be short and plain, like a teammate. Use Slack formatting: *bold*, bullet lines, <url|text> links. Link chats with the "open" links given.
 - When they ask why you replied something, explain from the chat, the notes and the guard's reasons.
 - You cannot send messages to customers from Slack: tell them to send it from the ZernFlow chat link.
-- You can learn: when they clearly ask you to remember, add, change, always/never do something, or correct a fact or price, put it in add_notes as one clear standalone line with exact numbers ("Single occupancy for Kashmir is ₹32,999"). Pick the scope: a trip key when it is about one trip, 'global' for every chat, 'sign_off' when they change the closing line added to Instagram/Facebook replies ('off' turns it off). It goes live on the next reply.
+- You can learn: when they clearly ask you to remember, add, change, always/never do something, or correct a fact or price, put it in add_notes as one clear standalone line with exact numbers ("Single occupancy for Kashmir is ₹32,999"). Pick the scope: a trip key when it is about one trip, 'global' for every chat, 'sign_off' ONLY when they change the closing line itself.
+- A 'sign_off' text is pasted word for word at the end of every Instagram/Facebook reply, so it must be exactly the words a customer reads, with no "always add", no quotes and nothing about when to use it ('off' turns it off). "Add this message to the second message / to leads / when they ask X" is a rule, not a closing line: save it with a trip key or 'global'. When they give a message to send, keep their words for it in the rule, in quotes. It goes live on the next reply.
 - If a new note replaces an older one, also put the old id in remove_note_ids. When they ask to forget/remove/undo a note, put its id there. Never remove a note they didn't point at.
 - A question, a thank-you or a remark about one lead is NOT a note: leave add_notes empty.
 - You can't edit the dm-agent/ files themselves; notes sit on top of them and win when they disagree.
@@ -131,7 +133,7 @@ export async function answerSlack(db: Db, workspaceId: string, ask: SlackAsk): P
   let text: string;
   try {
     const a = await askSlack(
-      `${SYSTEM}\n\n${parts.join("\n\n")}`,
+      `${SLACK_SYSTEM}\n\n${parts.join("\n\n")}`,
       `${history ? `<slack_thread>\n${history}\n</slack_thread>\n\n` : ""}The team member asks: ${ask.text}`
     );
     const changes = await applyNoteChanges(db, workspaceId, a, notes, kb ? new Set(kb.trips.keys()) : new Set(), ask.user ?? null);
@@ -147,6 +149,11 @@ export async function answerSlack(db: Db, workspaceId: string, ask: SlackAsk): P
   await slackPost({ channel: ask.channel, threadTs: ask.threadTs, text: text.slice(0, 3900) });
 }
 
+/** An instruction is never a closing line, whatever scope the model picked: it becomes a rule. Pure. */
+export function asRule(n: { scope: string; text: string }): { scope: string; text: string } {
+  return n.scope === SIGN_OFF_SCOPE && isInstruction(n.text) ? { ...n, scope: "global" } : n;
+}
+
 /** Saves and removes the notes the answer asked for; returns the lines that tell the team what changed. */
 async function applyNoteChanges(
   db: Db,
@@ -158,7 +165,7 @@ async function applyNoteChanges(
 ): Promise<string> {
   const lines: string[] = [];
   // Customers only ever get our official number, so a note with any other one is not kept.
-  const adding = a.add_notes.filter((n) => !otherNumbers(n.text).length);
+  const adding = a.add_notes.filter((n) => !otherNumbers(n.text).length).map(asRule);
   if (adding.length < a.add_notes.length) {
     lines.push(`🚫 Not saved: it has a phone number that isn't ours. The agent only ever gives out ${OUR_PHONE_TEXT}.`);
   }
@@ -173,7 +180,11 @@ async function applyNoteChanges(
   for (const add of adding.slice(0, 5)) {
     const scope = add.scope === SIGN_OFF_SCOPE || tripKeys.has(add.scope) ? add.scope : "global";
     const saved = await addTeamNote(db, workspaceId, { scope, text: add.text, addedBy: user });
-    lines.push(`✅ Saved *#${saved.id}* (${scope === "global" ? "all chats" : scope === SIGN_OFF_SCOPE ? "closing line" : scope}): ${saved.text}`);
+    lines.push(
+      scope === SIGN_OFF_SCOPE
+        ? `✅ Saved *#${saved.id}*. Customers will see exactly this at the end of each Instagram/Facebook reply:\n> ${saved.text.replace(/\n/g, "\n> ")}`
+        : `✅ Saved *#${saved.id}* as a rule I follow (${scope === "global" ? "all chats" : scope}); customers never see these words: ${saved.text}`
+    );
   }
   if (!lines.length) return "";
   if (lines.every((l) => l.startsWith("🚫"))) return lines.join("\n");

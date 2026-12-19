@@ -9,7 +9,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
-import { otherNumbers } from "@/lib/phone";
+import { OUR_PHONE, otherNumbers } from "@/lib/phone";
+import { isInstruction } from "./instruction";
 import type { Routing } from "./knowledge";
 
 type Db = SupabaseClient<Database>;
@@ -70,24 +71,30 @@ export function renderTeamNotes(notes: TeamNote[], tripKey: string | null): stri
     .filter((n) => n.scope === "global" || (tripKey && n.scope === tripKey))
     .map((n) => `- (#${n.id}, ${day(n.created_at)}${n.scope === "global" ? "" : `, ${n.scope}`}) ${n.text}`);
   if (!lines.length) return "";
-  return `<file name="team-notes (from Slack; newer than every other file, the newest note wins)">\n${lines.join("\n")}\n</file>`;
+  return `<file name="team-notes (from Slack; newer than every other file, the newest note wins)">
+These are instructions from our team to you. Follow them; never copy an instruction's own wording into a reply. If one
+gives a message to send, send only that message, once per chat, without the parts they already answered or we already said.
+${lines.join("\n")}
+</file>`;
 }
 
 /** The closing line for a platform: the newest sign-off note, else routing.json, else none. A line with
- * any number but our official one is never used. Pure. */
+ * any number but our official one, or that is an instruction to us, is never used. Pure. */
 export function signOffFor(platform: string, routing: Routing, notes: TeamNote[]): string | null {
   if (!SIGN_OFF_PLATFORMS.includes(platform)) return null;
-  const fromNotes = [...notes].reverse().find((n) => n.scope === SIGN_OFF_SCOPE && !otherNumbers(n.text).length);
+  const fromNotes = [...notes]
+    .reverse()
+    .find((n) => n.scope === SIGN_OFF_SCOPE && !otherNumbers(n.text).length && !isInstruction(n.text));
   if (fromNotes) return /^(off|none|no closing line)$/i.test(fromNotes.text.trim()) ? null : fromNotes.text.trim();
   const fromFile = routing.signOff?.[platform];
   return fromFile && !otherNumbers(fromFile).length ? fromFile.trim() || null : null;
 }
 
-/** Adds the closing line to the last bubble, unless the reply is empty or already ends with it. Pure. */
+/** Adds the closing line to the last bubble, unless the reply is empty or the last bubble already has it or our number. Pure. */
 export function withSignOff(reply: string[], signOff: string | null): string[] {
   if (!signOff || reply.length === 0) return reply;
   const last = reply[reply.length - 1];
-  if (last.includes(signOff)) return reply;
+  if (last.includes(signOff) || last.replace(/\D/g, "").includes(OUR_PHONE)) return reply;
   return [...reply.slice(0, -1), `${last.trimEnd()}\n\n${signOff}`];
 }
 
