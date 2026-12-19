@@ -3,7 +3,8 @@
  * and the dry run (scripts/ai-agent-try.ts), so a dry run tests exactly what would go out.
  */
 
-import { amountsIn, checkReply, phoneNumbers } from "./guard";
+import { amountsIn, checkReply } from "./guard";
+import { indianNumbers } from "@/lib/phone";
 import { loadKnowledge, pickTrip } from "./knowledge";
 import {
   catalogueAmounts,
@@ -84,7 +85,7 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
       ? `Channel rule: WhatsApp. We already have their number${theirNumber ? ` (${theirNumber})` : ""}. Never ask for it; when the team must step in, say our team will call them on this number.`
       : "Channel rule: Instagram/Facebook. When the team must step in, ask once for their number so the team can call them, and give ours.",
     `Their name on ${s.platform}: ${s.contactName ?? "unknown"}`,
-    s.adTitle ? `They came from the Meta ad "${s.adTitle}"` : "Not from a known ad",
+    s.adTitle ? `They came from the Meta ad "${s.adTitle}"` : s.adId ? "They came from one of our Meta ads" : "Not from a known ad",
     tripKb?.name ? `Trip this chat is about: ${tripKb.name}` : "No trip matched yet",
     signOff ? `Closing line: the code adds "${signOff}" to the end of your reply. Don't write your own "call us on ..." ending.` : "",
   ].filter(Boolean).join("\n");
@@ -114,14 +115,14 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
     ]),
     allowedPhones: new Set([
       OUR_PHONE,
-      ...phoneNumbers(kb.global),
-      ...phoneNumbers(tripKb?.text ?? ""),
-      ...phoneNumbers(notesText(tripNotes)),
-      ...phoneNumbers(signOff ?? ""),
+      ...indianNumbers(kb.global),
+      ...indianNumbers(tripKb?.text ?? ""),
+      ...indianNumbers(notesText(tripNotes)),
+      ...indianNumbers(signOff ?? ""),
     ]),
     signOff,
     theirPhones: new Set([
-      ...phoneNumbers(theirText),
+      ...indianNumbers(theirText),
       ...(s.waSenderId ? [s.waSenderId.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "")] : []),
     ]),
   };

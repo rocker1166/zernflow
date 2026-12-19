@@ -6,6 +6,7 @@
  * an answer below its threshold is not used.
  */
 
+import { sharedPhone } from "@/lib/phone";
 import { createHash } from "node:crypto";
 import { JEV_MODEL, type JevAnswer, type JevQuestion } from "@/lib/smart-tags/jev";
 import {
@@ -218,7 +219,7 @@ export function decideTags(
       if (yes(id)) tags.push(SIGNAL[id]);
     }
   }
-  if (facts.events.some((e) => e.from === "them" && e.text.search(PHONE) !== -1)) tags.push(SIGNAL.shared_number);
+  if (sharedPhone(facts.events)) tags.push(SIGNAL.shared_number);
   if (autoReply) tags.push(SIGNAL.auto_reply);
 
   const optedOut = !facts.subscribed || (words && yes("removal", STRONG));

@@ -33,6 +33,7 @@ interface ContactDetails {
   contact: Contact;
   tags: TagRow[];
   customFields: { definition: CustomFieldDef; value: string }[];
+  sharedPhone: string | null;
   channels: {
     platform: Platform;
     platform_username: string | null;
@@ -70,7 +71,7 @@ export function ContactPanel({
       setLoading(true);
       const supabase = createClient();
 
-      const [contactRes, tagsRes, fieldsRes, channelsRes] = await Promise.all([
+      const [contactRes, tagsRes, fieldsRes, channelsRes, phoneRes] = await Promise.all([
         supabase.from("contacts").select("*").eq("id", contactId!).single(),
         supabase
           .from("contact_tags")
@@ -84,6 +85,12 @@ export function ContactPanel({
           .from("contact_channels")
           .select("platform_username, platform_sender_id, channels(platform)")
           .eq("contact_id", contactId!),
+        supabase
+          .from("conversations")
+          .select("shared_phone")
+          .eq("contact_id", contactId!)
+          .not("shared_phone", "is", null)
+          .limit(1),
       ]);
 
       if (contactRes.data) {
@@ -110,6 +117,7 @@ export function ContactPanel({
           tags,
           customFields,
           channels,
+          sharedPhone: phoneRes.data?.[0]?.shared_phone ?? null,
         });
       }
 
@@ -161,7 +169,14 @@ export function ContactPanel({
             )}
             {(() => {
               const wa = details.channels.find((c) => c.platform === "whatsapp" && whatsappNumber(c.platform_sender_id));
-              return wa ? <PhoneLine number={whatsappNumber(wa.platform_sender_id)!} /> : null;
+              const own = wa ? whatsappNumber(wa.platform_sender_id) : null;
+              const shared = whatsappNumber(details.sharedPhone);
+              return (
+                <>
+                  {own && <PhoneLine number={own} />}
+                  {shared && shared !== own && <PhoneLine number={shared} note="from chat" />}
+                </>
+              );
             })()}
             {(() => {
               const ch = details.channels.find((c) => profileUrl(c.platform, c.platform_username, c.platform_sender_id));
@@ -321,14 +336,15 @@ export function ContactPanel({
 }
 
 /** The contact's WhatsApp number, tap to call on a phone, with a copy button for the dialler or the CRM. */
-function PhoneLine({ number }: { number: string }) {
+function PhoneLine({ number, note }: { number: string; note?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="mt-1 flex items-center gap-1.5 text-sm">
       <Phone className="h-3.5 w-3.5 text-muted-foreground" />
-      <a href={`tel:${number.replace(/\s/g, "")}`} className="font-medium tabular-nums hover:underline">
+      <a href={`tel:${number.replace(/\s/g, "")}`} className="whitespace-nowrap font-medium tabular-nums hover:underline">
         {number}
       </a>
+      {note && <span className="whitespace-nowrap text-xs text-muted-foreground">{note}</span>}
       <button
         type="button"
         aria-label="Copy number"

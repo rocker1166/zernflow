@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { listNotes, notesText, renderTeamNotes, signOffFor, withSignOff, type TeamNote } from "./team-notes";
-import { checkReply, phoneNumbers } from "./guard";
+import { checkReply } from "./guard";
+import { indianNumbers } from "@/lib/phone";
 
 const note = (id: number, scope: string, text: string): TeamNote => ({
   id,
@@ -38,7 +39,7 @@ describe("team notes", () => {
 
   it("numbers in the closing line pass the guard; others don't", () => {
     const line = signOffFor("instagram", routing, [])!;
-    const allowedPhones = new Set(["6239689033", ...phoneNumbers(line)]);
+    const allowedPhones = new Set(["6239689033", ...indianNumbers(line)]);
     const base = { allowedAmounts: new Set<number>(), allowedHosts: ["kaafila.club"], allowedPhones };
     expect(checkReply(withSignOff(["Hi!"], line), base)).toEqual([]);
     expect(checkReply(["Call 9876543210"], base)).toEqual(["phone 9876543210 is not ours"]);

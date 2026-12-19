@@ -3,6 +3,8 @@
  * The model is told the same rules; this catches the times it slips.
  */
 
+import { indianNumbers } from "@/lib/phone";
+
 export interface GuardInput {
   /** Every rupee amount that appears in the trip facts or the knowledge base. */
   allowedAmounts: Set<number>;
@@ -33,15 +35,6 @@ export function rupeeAmounts(text: string): number[] {
   return out;
 }
 
-/** Ten-digit Indian numbers in a text (with or without +91, spaces or dashes). */
-export function phoneNumbers(text: string): string[] {
-  const out: string[] = [];
-  for (const m of text.matchAll(/(?:\+?91[\s-]*)?(?<!\d)([6-9](?:[\s-]?\d){9})(?!\d)/g)) {
-    out.push(m[1].replace(/\D/g, ""));
-  }
-  return out;
-}
-
 export function checkReply(bubbles: string[], input: GuardInput): string[] {
   const problems: string[] = [];
   const all = bubbles.join("\n");
@@ -51,7 +44,7 @@ export function checkReply(bubbles: string[], input: GuardInput): string[] {
   for (const n of rupeeAmounts(all)) {
     if (!input.allowedAmounts.has(n)) problems.push(`₹${n.toLocaleString("en-IN")} is not in the trip facts`);
   }
-  for (const p of phoneNumbers(all)) {
+  for (const p of indianNumbers(all)) {
     if (!input.allowedPhones.has(p) && !input.theirPhones?.has(p)) problems.push(`phone ${p} is not ours`);
   }
   for (const m of all.matchAll(/\bhttps?:\/\/([^\s/?#]+)[^\s]*/gi)) {

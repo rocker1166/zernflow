@@ -9,6 +9,7 @@ import { processComment } from "@/lib/comment-processor";
 import type { Database } from "@/lib/types/database";
 import { messagePreview } from "@/lib/message-preview";
 import { optOutScope, phoneOf, queueOptOut, type OptOutPayload } from "@/lib/whatsapp-opt-out";
+import { adFromWebhook, type WebhookReferral } from "@/lib/ad-source";
 import { queueAiReply } from "@/lib/ai-agent/run";
 
 // ── Zernio API webhook payload ───────────────────────────────────────────────
@@ -34,8 +35,6 @@ interface WebhookPayload {
     };
     sentAt: string;
     isRead: boolean;
-    /** Meta ad-click attribution, only on the first message after the click. */
-    referral?: { ad_id?: string; ads_context_data?: { ad_title?: string } | null } | null;
   };
   conversation: {
     id: string;
@@ -59,6 +58,8 @@ interface WebhookPayload {
     postbackTitle?: string;
     /** WhatsApp only: payload of a tapped template button. */
     buttonPayload?: string;
+    /** Meta ad-click attribution, only on the first message after the click. */
+    referral?: WebhookReferral | null;
   };
   timestamp: string;
 }
@@ -293,11 +294,11 @@ async function processMessageEvent(
   }
 
   // Remember the Meta ad the chat started from: Meta sends it only on this first message.
-  const adId = msg.referral?.ad_id;
-  if (adId) {
+  const ad = adFromWebhook(metadata?.referral);
+  if (ad) {
     await supabase
       .from("conversations")
-      .update({ ad_id: adId, ad_title: msg.referral?.ads_context_data?.ad_title ?? null })
+      .update({ ad_id: ad.adId, ad_title: ad.adTitle })
       .eq("id", conversation.id)
       .is("ad_id", null);
   }

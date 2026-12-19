@@ -6,6 +6,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/types/database";
 import { createZernioClient, type Zernio } from "@/lib/zernio-client";
+import { adFromChat, type ChatAdMetadata } from "@/lib/ad-source";
+import { sharedPhone } from "@/lib/phone";
 import { askJev, JevBusyError, type JevAnswer } from "@/lib/smart-tags/jev";
 import { buildAsk, decideTags, type ContactFacts, type TagEvent } from "@/lib/smart-tags/decide";
 import { commentEvents, messageEvents, timeline, type CommentLog, type ZernioChatMessage } from "@/lib/smart-tags/events";
@@ -101,6 +103,7 @@ async function tagContact(
   const facts = await loadFacts(supabase, zernio, row);
   // A disconnected account: their words cannot be read, so the tags stay as they are.
   if (!facts) return { nextLookAt: null };
+  await saveSharedPhone(supabase, row.contact_id, facts);
   const ask = buildAsk(facts);
 
   let answers: Record<string, JevAnswer> = {};
@@ -128,6 +131,16 @@ async function tagContact(
       .eq("contact_id", row.contact_id)
   );
   return { nextLookAt };
+}
+
+/** The number they typed, on all their chats: what the Inbox filter "Shared number" reads. */
+async function saveSharedPhone(supabase: Db, contactId: string, facts: ContactFacts): Promise<void> {
+  const phone = sharedPhone(facts.events);
+  // Older messages were not read: one of them may be where a saved number came from.
+  if (!phone && facts.truncated) return;
+  const update = supabase.from("conversations").update({ shared_phone: phone }).eq("contact_id", contactId);
+  // Only when it changes: every update here is pushed to the open inboxes.
+  await must(phone ? update.or(`shared_phone.is.null,shared_phone.neq.${phone}`) : update.not("shared_phone", "is", null));
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
@@ -366,31 +379,26 @@ export async function queueOutsideActivity(supabase: Db): Promise<number> {
           query: { accountId: channel.late_account_id, limit: 50, sortOrder: "desc" },
         })
       );
+      const page = res.data as InboxPage | undefined;
+      const people = await peopleOn(supabase, channel.id, page);
+      await saveAds(supabase, zernio, channel, page, people);
+
       const latest = new Map<string, number>();
-      const page = res.data as { data?: { id?: string; updatedTime?: string }[] } | undefined;
       for (const c of page?.data ?? []) {
-        if (c.id && c.updatedTime) latest.set(c.id, Date.parse(c.updatedTime));
+        const contactId = people.get(String(c.participantId));
+        if (contactId && c.updatedTime) latest.set(contactId, Math.max(latest.get(contactId) ?? 0, Date.parse(c.updatedTime)));
       }
       if (latest.size === 0) continue;
 
-      const known = await must(
-        supabase
-          .from("conversations")
-          .select("contact_id, late_conversation_id")
-          .eq("channel_id", channel.id)
-          .in("late_conversation_id", [...latest.keys()])
-      );
-      if (known.length === 0) continue;
       const looked = await must(
         supabase
           .from("contact_tagging")
           .select("contact_id, tagged_at, due_at")
-          .in("contact_id", known.map((k) => k.contact_id))
+          .in("contact_id", [...latest.keys()])
       );
       const now = Date.now();
       const stale = looked.filter((l) => {
-        const conv = known.find((k) => k.contact_id === l.contact_id);
-        const activity = latest.get(conv?.late_conversation_id ?? "") ?? 0;
+        const activity = latest.get(l.contact_id) ?? 0;
         const dueSoon = l.due_at && Date.parse(l.due_at) <= now + 60_000;
         return l.tagged_at && activity > Date.parse(l.tagged_at) && !dueSoon;
       });
@@ -405,6 +413,69 @@ export async function queueOutsideActivity(supabase: Db): Promise<number> {
     }
   }
   return queued;
+}
+
+interface InboxPage {
+  data?: { participantId?: string; updatedTime?: string; metadata?: ChatAdMetadata | null }[];
+  pagination?: { hasMore?: boolean; nextCursor?: string | null };
+}
+
+/**
+ * Our contact for each person on a page of Zernio's list. By person, not by chat id: for Instagram the
+ * list gives Meta's chat id and the webhook (which we store) gives Zernio's own.
+ */
+async function peopleOn(supabase: Db, channelId: string, page: InboxPage | undefined): Promise<Map<string, string>> {
+  const ids = (page?.data ?? []).flatMap((c) => (c.participantId ? [String(c.participantId)] : []));
+  if (ids.length === 0) return new Map();
+  const rows = await must(
+    supabase.from("contact_channels").select("contact_id, platform_sender_id").eq("channel_id", channelId).in("platform_sender_id", ids)
+  );
+  return new Map(rows.map((r) => [r.platform_sender_id, r.contact_id]));
+}
+
+/** Older pages are read only while the newest one still had ads to save, at most this many. */
+const AD_PAGES = 5;
+
+/**
+ * The Meta ad each chat came from. The webhook has it on the first message only, so this catches what
+ * the webhook missed and fills in chats from before it was read.
+ */
+export async function saveAds(
+  supabase: Db,
+  zernio: Zernio,
+  channel: { id: string; late_account_id: string },
+  first: InboxPage | undefined,
+  firstPeople: Map<string, string>
+): Promise<void> {
+  let page = first;
+  let people = firstPeople;
+  for (let n = 1; page; n++) {
+    let saved = 0;
+    for (const chat of page.data ?? []) {
+      const ad = adFromChat(chat.metadata);
+      const contactId = people.get(String(chat.participantId));
+      if (!ad || !contactId) continue;
+      const rows = await must(
+        supabase
+          .from("conversations")
+          .update({ ad_id: ad.adId, ad_title: ad.adTitle })
+          .eq("channel_id", channel.id)
+          .eq("contact_id", contactId)
+          .is("ad_id", null)
+          .select("id")
+      );
+      saved += rows.length;
+    }
+    const cursor = page.pagination?.hasMore ? page.pagination.nextCursor : null;
+    if (!saved || !cursor || n >= AD_PAGES) return;
+    const res = await zernioCall(() =>
+      zernio.messages.listInboxConversations({
+        query: { accountId: channel.late_account_id, limit: 50, sortOrder: "desc", cursor },
+      })
+    );
+    page = res.data as InboxPage | undefined;
+    people = await peopleOn(supabase, channel.id, page);
+  }
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

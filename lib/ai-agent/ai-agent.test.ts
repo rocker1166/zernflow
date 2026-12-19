@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decideFollowUp, decideReply, normalizeText, toChat, transcript, type ChatLine } from "./chat";
-import { checkReply, phoneNumbers, rupeeAmounts } from "./guard";
+import { checkReply, rupeeAmounts } from "./guard";
+import { indianNumbers } from "@/lib/phone";
 import { frontMatter, pickTrip } from "./knowledge";
 import { renderTripFacts, tripAmounts, type TripView } from "./trip-facts";
 
@@ -109,7 +110,7 @@ describe("guard", () => {
   });
 
   it("finds Indian phone numbers", () => {
-    expect(phoneNumbers("call +91 62396 89033 or 9800000001")).toEqual(["6239689033", "9800000001"]);
+    expect(indianNumbers("call +91 62396 89033 or 9800000001")).toEqual(["6239689033", "9800000001"]);
   });
 
   it("passes a clean reply", () => {

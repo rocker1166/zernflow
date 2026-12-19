@@ -1,22 +1,32 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Search, MessageSquare } from "lucide-react";
+import { Mail, MessageSquare, Megaphone, Phone, Pin, PinOff, Search, type LucideIcon } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { PlatformIcon } from "@/components/platform-icon";
 import { ContactAvatar } from "@/components/inbox/contact-avatar";
 import { FacetMenu } from "@/components/contacts/facet-menu";
+import { adNames } from "@/lib/ad-source";
+import { ANY_AD, chatPhone, compareChats, matchesInbox, wearsTag, type InboxFilter } from "@/lib/inbox-filter";
+import { whatsappNumber } from "@/lib/profile-link";
 import type { Account } from "@/lib/accounts";
 import { TagChip } from "@/components/tag-chip";
-import { compareTags, groupTags } from "@/lib/smart-tags/taxonomy";
+import { compareTags, groupTags, SIGNAL } from "@/lib/smart-tags/taxonomy";
 import type { Database, Platform, ConversationStatus } from "@/lib/types/database";
 
 export type Conversation = Database["public"]["Tables"]["conversations"]["Row"] & {
   contacts:
-    | (Database["public"]["Tables"]["contacts"]["Row"] & { contact_tags?: { tag_id: string }[] })
+    | (Database["public"]["Tables"]["contacts"]["Row"] & {
+        contact_tags?: { tag_id: string }[];
+        contact_channels?: { channel_id: string; platform_username: string | null; platform_sender_id: string }[];
+      })
     | null;
 };
+/** Tag groups offered as Inbox filters; the main ones are always on screen. */
+const FILTER_GROUPS = ["stage", "person", "intent", "signal", "source", "ai"];
+const MAIN_GROUPS = ["stage", "person"];
+
 export type InboxTag = Pick<Database["public"]["Tables"]["tags"]["Row"], "id" | "name" | "color" | "category">;
 
 function formatTime(dateStr: string | null): string {
@@ -55,6 +65,10 @@ export function ConversationList({
   const [search, setSearch] = useState("");
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [accountIds, setAccountIds] = useState<string[]>([]);
+  const [withPhone, setWithPhone] = useState(false);
+  const [unread, setUnread] = useState(false);
+  const [adIds, setAdIds] = useState<string[]>([]);
+  const [more, setMore] = useState(false);
   const [statusFilter, setStatusFilter] = useState<ConversationStatus | "all">("open");
   // Relative timestamps depend on the client's clock/locale, which differ from the
   // server's during SSR and trigger a hydration mismatch (React #418, which crashes
@@ -85,20 +99,14 @@ export function ConversationList({
           if (payload.eventType === "UPDATE") {
             const updated = payload.new as Database["public"]["Tables"]["conversations"]["Row"];
             setConversations((prev) =>
-              prev
-                .map((c) => (c.id === updated.id ? { ...c, ...updated } : c))
-                .sort((a, b) => {
-                  const aTime = a.last_message_at ?? a.created_at;
-                  const bTime = b.last_message_at ?? b.created_at;
-                  return new Date(bTime).getTime() - new Date(aTime).getTime();
-                })
+              prev.map((c) => (c.id === updated.id ? { ...c, ...updated } : c))
             );
           } else if (payload.eventType === "INSERT") {
             const inserted = payload.new as Database["public"]["Tables"]["conversations"]["Row"];
             // Fetch full conversation with contact
             const { data } = await supabase
               .from("conversations")
-              .select("*, contacts(*, contact_tags(tag_id))")
+              .select("*, contacts(*, contact_channels(channel_id, platform_username, platform_sender_id), contact_tags(tag_id))")
               .eq("id", inserted.id)
               .single();
             if (data) {
@@ -114,24 +122,69 @@ export function ConversationList({
     };
   }, [workspaceId]);
 
-  const groups = groupTags(tags).filter((g) => g.key === "stage" || g.key === "person" || g.key === "intent" || g.key === "ai");
-  const wears = (c: Conversation, id: string) => Boolean(c.contacts?.contact_tags?.some((t) => t.tag_id === id));
-  const wanted = groups
-    .map((g) => g.tags.filter((t) => tagIds.includes(t.id)))
-    .filter((g) => g.length > 0);
+  const groups = groupTags(tags)
+    .filter((g) => FILTER_GROUPS.includes(g.key))
+    // "Shared number" has its own button.
+    .map((g) => ({ ...g, tags: g.tags.filter((t) => t.name !== SIGNAL.shared_number.name) }))
+    .filter((g) => g.tags.length > 0);
+  const filter: InboxFilter = {
+    withPhone,
+    unread,
+    openId: selectedId,
+    adIds,
+    accountIds,
+    tagGroups: groups.map((g) => ({ key: g.key, ids: g.tags.filter((t) => tagIds.includes(t.id)).map((t) => t.id) })),
+    status: statusFilter,
+    search,
+  };
+  const filtered = conversations.filter((c) => matchesInbox(c, filter)).sort(compareChats);
+  const phoneCount = conversations.filter((c) => matchesInbox(c, filter, "phone") && chatPhone(c)).length;
+  const unreadCount = conversations.filter((c) => matchesInbox(c, filter, "unread") && c.unread_count > 0).length;
+  const byAccount = conversations.filter((c) => matchesInbox(c, filter, "account"));
+  const byAd = conversations.filter((c) => c.ad_id && matchesInbox(c, filter, "ad"));
+  const ads = adNames(conversations);
 
-  const filtered = conversations.filter((c) => {
-    if (accountIds.length && !accountIds.includes(c.channel_id)) return false;
-    if (!wanted.every((group) => group.some((t) => wears(c, t.id)))) return false;
-    if (statusFilter !== "all" && c.status !== statusFilter) return false;
-    if (search) {
-      const name = c.contacts?.display_name?.toLowerCase() ?? "";
-      const preview = c.last_message_preview?.toLowerCase() ?? "";
-      const q = search.toLowerCase();
-      if (!name.includes(q) && !preview.includes(q)) return false;
+  const filtersOn = withPhone || unread || adIds.length > 0 || accountIds.length > 0 || tagIds.length > 0;
+  function clearFilters() {
+    setWithPhone(false);
+    setUnread(false);
+    setAdIds([]);
+    setAccountIds([]);
+    setTagIds([]);
+  }
+
+  async function togglePin(chat: Conversation) {
+    const pinned_at = chat.pinned_at ? null : new Date().toISOString();
+    const set = (value: string | null) =>
+      setConversations((prev) => prev.map((c) => (c.id === chat.id ? { ...c, pinned_at: value } : c)));
+    set(pinned_at);
+    const { error } = await createClient().from("conversations").update({ pinned_at }).eq("id", chat.id);
+    if (error) {
+      set(chat.pinned_at);
+      alert("Could not change the pin. Try again.");
     }
-    return true;
-  });
+  }
+
+  const groupMenu = (group: (typeof groups)[number]) => (
+    <FacetMenu
+      key={group.key}
+      label={group.label}
+      options={group.tags.map((t) => ({
+        value: t.id,
+        label: t.name,
+        color: t.color,
+        count: conversations.filter((c) => wearsTag(c, t.id) && matchesInbox(c, filter, group.key)).length,
+      }))}
+      selected={tagIds.filter((id) => group.tags.some((t) => t.id === id))}
+      onChange={(selected) =>
+        setTagIds((prev) => [...prev.filter((id) => !group.tags.some((t) => t.id === id)), ...selected])
+      }
+    />
+  );
+  // The everyday ones are always there; the rest open with "More", and stay while they are in use.
+  const main = groups.filter((g) => MAIN_GROUPS.includes(g.key));
+  const extra = groups.filter((g) => !MAIN_GROUPS.includes(g.key));
+  const inUse = (g: (typeof groups)[number]) => g.tags.some((t) => tagIds.includes(t.id));
 
   return (
     <div className="flex h-full flex-col border-r border-border bg-background">
@@ -175,39 +228,60 @@ export function ConversationList({
         ))}
       </div>
 
-      {/* Tag filters */}
-      {(groups.length > 0 || accounts.length > 1) && (
-        <div className="flex flex-wrap gap-1.5 px-3 pb-2">
-          {accounts.length > 1 && (
-            <FacetMenu
-              label="Account"
-              options={accounts.map((a) => ({
-                value: a.id,
-                label: a.label,
-                count: conversations.filter((c) => c.channel_id === a.id).length,
-              }))}
-              selected={accountIds}
-              onChange={setAccountIds}
-            />
-          )}
-          {groups.map((group) => (
-            <FacetMenu
-              key={group.key}
-              label={group.label}
-              options={group.tags.map((t) => ({
-                value: t.id,
-                label: t.name,
-                color: t.color,
-                count: conversations.filter((c) => wears(c, t.id)).length,
-              }))}
-              selected={tagIds.filter((id) => group.tags.some((t) => t.id === id))}
-              onChange={(selected) =>
-                setTagIds((prev) => [...prev.filter((id) => !group.tags.some((t) => t.id === id)), ...selected])
-              }
-            />
-          ))}
-        </div>
-      )}
+      {/* Filters */}
+      <div className="flex flex-wrap gap-1.5 px-3 pb-2">
+        <FilterToggle on={withPhone} onToggle={() => setWithPhone(!withPhone)} icon={Phone} label="Shared number" count={phoneCount} />
+        <FilterToggle on={unread} onToggle={() => setUnread(!unread)} icon={Mail} label="Unread" count={unreadCount} />
+        {ads.size > 0 && (
+          <FacetMenu
+            label="Meta ad"
+            options={[
+              { value: ANY_AD, label: "Any ad", count: byAd.length },
+              ...[...ads]
+                .map(([id, label]) => ({ value: id, label, count: byAd.filter((c) => c.ad_id === id).length }))
+                .sort((a, b) => a.label.localeCompare(b.label)),
+            ]}
+            selected={adIds}
+            // "Any ad" and single ads replace each other.
+            onChange={(next) =>
+              setAdIds(next.includes(ANY_AD) && !adIds.includes(ANY_AD) ? [ANY_AD] : next.filter((id) => id !== ANY_AD || next.length === 1))
+            }
+          />
+        )}
+        {main.map(groupMenu)}
+        {accounts.length > 1 && (more || accountIds.length > 0) && (
+          <FacetMenu
+            label="Account"
+            options={accounts.map((a) => ({
+              value: a.id,
+              label: a.label,
+              count: byAccount.filter((c) => c.channel_id === a.id).length,
+            }))}
+            selected={accountIds}
+            onChange={setAccountIds}
+          />
+        )}
+        {extra.filter((g) => more || inUse(g)).map(groupMenu)}
+        {(extra.length > 0 || accounts.length > 1) && (
+          <button
+            type="button"
+            aria-expanded={more}
+            onClick={() => setMore(!more)}
+            className="rounded-lg px-1 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            {more ? "Less" : "More"}
+          </button>
+        )}
+        {filtersOn && (
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="rounded-lg px-2 py-1.5 text-xs font-medium text-primary hover:bg-accent"
+          >
+            Clear
+          </button>
+        )}
+      </div>
 
       {/* Conversation list */}
       <div className="flex-1 overflow-y-auto">
@@ -218,60 +292,115 @@ export function ConversationList({
           </div>
         ) : (
           filtered.map((conversation) => (
-            <button
-              key={conversation.id}
-              onClick={() => onSelect(conversation)}
-              className={cn(
-                "flex w-full items-start gap-3 border-b border-border p-3 text-left transition-colors hover:bg-accent/50",
-                selectedId === conversation.id && "bg-accent"
-              )}
-            >
-              {/* Avatar with platform badge */}
-              <div className="relative flex-shrink-0">
-                <ContactAvatar
-                  name={conversation.contacts?.display_name}
-                  src={conversation.contacts?.avatar_url}
-                  className="h-10 w-10 text-sm"
-                />
-                <div className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border-2 border-background bg-background">
-                  <PlatformIcon
-                    platform={conversation.platform}
-                    className="h-3 w-3"
-                    size={12}
+            <div key={conversation.id} className="group relative">
+              <button
+                onClick={() => onSelect(conversation)}
+                className={cn(
+                  "flex w-full items-start gap-3 border-b border-border p-3 text-left transition-colors hover:bg-accent/50",
+                  selectedId === conversation.id && "bg-accent"
+                )}
+              >
+                {/* Avatar with platform badge */}
+                <div className="relative flex-shrink-0">
+                  <ContactAvatar
+                    name={conversation.contacts?.display_name}
+                    src={conversation.contacts?.avatar_url}
+                    className="h-10 w-10 text-sm"
                   />
+                  <div className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border-2 border-background bg-background">
+                    <PlatformIcon
+                      platform={conversation.platform}
+                      className="h-3 w-3"
+                      size={12}
+                    />
+                  </div>
                 </div>
-              </div>
 
-              {/* Content */}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <p className="truncate text-sm font-medium">
-                    {conversation.contacts?.display_name ?? "Unknown"}
-                  </p>
-                  <span
-                    suppressHydrationWarning
-                    className="flex-shrink-0 text-[11px] text-muted-foreground"
-                  >
-                    {mounted ? formatTime(conversation.last_message_at) : ""}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {conversation.last_message_preview ?? "No messages yet"}
-                  </p>
-                  {conversation.unread_count > 0 && (
-                    <span className="ml-2 flex h-5 min-w-5 flex-shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
-                      {conversation.unread_count}
+                {/* Content */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between">
+                    <p className="truncate text-sm font-medium">
+                      {conversation.contacts?.display_name ?? "Unknown"}
+                    </p>
+                    <span
+                      suppressHydrationWarning
+                      className="ml-2 flex flex-shrink-0 items-center gap-1 text-[11px] text-muted-foreground group-hover:invisible [@media(hover:none)]:visible [@media(hover:none)]:mr-7"
+                    >
+                      {conversation.pinned_at && <Pin aria-label="Pinned" className="h-3 w-3 fill-current text-primary" />}
+                      {mounted ? formatTime(conversation.last_message_at) : ""}
                     </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                      {conversation.last_message_preview ?? "No messages yet"}
+                    </p>
+                    {conversation.unread_count > 0 && (
+                      <span className="ml-2 flex h-5 min-w-5 flex-shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">
+                        {conversation.unread_count}
+                      </span>
+                    )}
+                  </div>
+                  {chatPhone(conversation) && (
+                    <p className="mt-1 flex items-center gap-1 text-xs tabular-nums text-foreground">
+                      <Phone aria-label="Shared number" className="h-3 w-3 text-muted-foreground" />
+                      {whatsappNumber(chatPhone(conversation))}
+                    </p>
                   )}
+                  {conversation.ad_id && (
+                    <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                      <Megaphone aria-label="From the Meta ad" className="h-3 w-3 flex-shrink-0" />
+                      <span className="truncate">{ads.get(conversation.ad_id)}</span>
+                    </p>
+                  )}
+                  <RowTags tags={tags.filter((t) => wearsTag(conversation, t.id))} />
                 </div>
-                <RowTags tags={tags.filter((t) => wears(conversation, t.id))} />
-              </div>
-            </button>
+              </button>
+              <button
+                type="button"
+                onClick={() => togglePin(conversation)}
+                title={conversation.pinned_at ? "Unpin" : "Pin to the top"}
+                aria-label={conversation.pinned_at ? "Unpin chat" : "Pin chat to the top"}
+                className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+              >
+                {conversation.pinned_at ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+              </button>
+            </div>
           ))
         )}
       </div>
     </div>
+  );
+}
+
+function FilterToggle({
+  on,
+  onToggle,
+  icon: Icon,
+  label,
+  count,
+}: {
+  on: boolean;
+  onToggle: () => void;
+  icon: LucideIcon;
+  label: string;
+  count: number;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onToggle}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+        on
+          ? "border-primary bg-primary/10 text-primary"
+          : "border-input text-muted-foreground hover:bg-accent hover:text-foreground"
+      )}
+    >
+      <Icon className="h-3 w-3" />
+      {label}
+      <span className="tabular-nums">{count}</span>
+    </button>
   );
 }
 
