@@ -27,3 +27,11 @@ export function profileUrl(platform: string, username: string | null | undefined
 export function profileLabel(platform: string): string {
   return platform === "whatsapp" ? "Open in WhatsApp" : `Open ${platform === "twitter" ? "X" : platform[0].toUpperCase() + platform.slice(1)} profile`;
 }
+
+/** A WhatsApp contact's number for people to read and dial: "+91 98765 43210". Null when the id isn't a number. */
+export function whatsappNumber(senderId: string | null | undefined): string | null {
+  const d = senderId?.replace(/\D/g, "") ?? "";
+  if (d.length < 8 || d.length > 15) return null;
+  if (d.length === 12 && d.startsWith("91")) return `+91 ${d.slice(2, 7)} ${d.slice(7)}`;
+  return `+${d}`;
+}

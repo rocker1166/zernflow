@@ -327,7 +327,7 @@ async function saveTags(
   }
 }
 
-async function tagIds(supabase: Db, workspaceId: string, tags: TagDef[]): Promise<string[]> {
+export async function tagIds(supabase: Db, workspaceId: string, tags: TagDef[]): Promise<string[]> {
   if (tags.length === 0) return [];
   const names = tags.map((t) => t.name);
   const read = () =>

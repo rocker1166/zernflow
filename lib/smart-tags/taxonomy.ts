@@ -13,7 +13,8 @@ export type TagCategory =
   | "funnel"
   | "source"
   | "channel"
-  | "review";
+  | "review"
+  | "ai";
 
 /** In the order they are shown. */
 export const TAG_CATEGORIES: Record<TagCategory, { label: string; color: string }> = {
@@ -25,6 +26,7 @@ export const TAG_CATEGORIES: Record<TagCategory, { label: string; color: string 
   source: { label: "Came from", color: "#64748b" },
   channel: { label: "Channel", color: "#6366f1" },
   review: { label: "Review", color: "#ef4444" },
+  ai: { label: "AI agent", color: "#7c3aed" },
 };
 
 export const CATEGORY_ORDER = Object.keys(TAG_CATEGORIES) as TagCategory[];
@@ -97,6 +99,14 @@ export const SOURCE = define("source", {
 
 export const REVIEW = define("review", { review: "Needs review" });
 
+/** Written by the AI DM agent (source 'ai'), never by the tagger. */
+export const AI = define("ai", {
+  answered: "AI answered",
+  draft: ["AI draft waiting", "#f59e0b"],
+  handoff: ["Team needed", "#ef4444"],
+  from_ad: "From a Meta ad",
+});
+
 const CHANNEL_COLORS: Record<string, string> = { instagram: "#e1306c", whatsapp: "#25d366" };
 
 export function channelTag(platform: string): TagDef {
@@ -111,7 +121,7 @@ export function tagColor(tag: TagDef): string {
 }
 
 /** The order tags are written in above: groups first, then each group's own order. */
-const TAG_ORDER = [STAGE, PERSON, INTENT, SIGNAL, FUNNEL, SOURCE, REVIEW]
+const TAG_ORDER = [STAGE, PERSON, INTENT, SIGNAL, FUNNEL, SOURCE, REVIEW, AI]
   .flatMap((group) => Object.values<TagDef>(group))
   .map((t) => t.name);
 

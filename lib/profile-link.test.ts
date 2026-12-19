@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { profileLabel, profileUrl } from "./profile-link";
+import { profileLabel, profileUrl, whatsappNumber } from "./profile-link";
 
 describe("profileUrl", () => {
   it("links an Instagram username", () => {
@@ -29,5 +29,14 @@ describe("profileLabel", () => {
   it("names the action", () => {
     expect(profileLabel("instagram")).toBe("Open Instagram profile");
     expect(profileLabel("whatsapp")).toBe("Open in WhatsApp");
+  });
+});
+
+describe("whatsappNumber", () => {
+  it("formats an Indian number", () => expect(whatsappNumber("919876543210")).toBe("+91 98765 43210"));
+  it("keeps other countries plain", () => expect(whatsappNumber("447700900123")).toBe("+447700900123"));
+  it("refuses ids that are not numbers", () => {
+    expect(whatsappNumber("abc")).toBeNull();
+    expect(whatsappNumber(null)).toBeNull();
   });
 });

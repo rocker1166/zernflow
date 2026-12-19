@@ -9,6 +9,9 @@ import { REACH_REASON, reachOf } from "@/lib/broadcast-reach";
 import { toReachChat } from "@/lib/contact-rows";
 import { messagePreview } from "@/lib/message-preview";
 import { OPT_OUT_JOB, OPT_OUT_MAX_ATTEMPTS, runOptOut, type OptOutPayload } from "@/lib/whatsapp-opt-out";
+import { AI_FOLLOW_UP_JOB, AI_REPLY_JOB, agentWorkspaces, runAiJob } from "@/lib/ai-agent/run";
+import { AI_REPORT_JOB, ensureReportJob, runDailyReport } from "@/lib/ai-agent/report";
+import { slackOn } from "@/lib/ai-agent/slack";
 
 // Signals the handler to skip retry/backoff and route straight to the
 // failed + settle branch (which performs/re-attempts the session cancel).
@@ -33,6 +36,7 @@ const STALE_INVOCATION_MS = 5 * 60 * 1000;
 
 const JOBS_PER_RUN = 20;
 const BROADCASTS_PER_RUN = 15;
+const AI_JOBS_PER_RUN = 4;
 
 function wasSessionWrittenRecently(updatedAt: string): boolean {
   return new Date(updatedAt).getTime() > Date.now() - STALE_INVOCATION_MS;
@@ -63,6 +67,9 @@ export async function GET(request: NextRequest) {
     .delete()
     .lt("received_at", new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString());
 
+  // The AI agent's 21:00 Slack report books itself; this only starts the chain (and restarts it if a run died).
+  if (slackOn() && agentWorkspaces().length) await ensureReportJob(supabase);
+
   // Pick up pending jobs that are due, plus 'processing' jobs whose claim is
   // stale: if the claim UPDATE commits but the response is lost, nothing else
   // ever re-reads that status and the job would be stranded forever. Five
@@ -87,11 +94,17 @@ export async function GET(request: NextRequest) {
   if (error || !first) {
     return NextResponse.json({ error: "Failed to fetch jobs" }, { status: 500 });
   }
-  const room = Math.min(JOBS_PER_RUN - first.length, BROADCASTS_PER_RUN);
+  // AI answers take seconds each (Claude, then Zernio): a few a run keeps the minute cron on time.
+  let aiJobs = 0;
+  const firstJobs = first.filter((j) => {
+    if (j.type !== AI_REPLY_JOB && j.type !== AI_FOLLOW_UP_JOB) return true;
+    return ++aiJobs <= AI_JOBS_PER_RUN;
+  });
+  const room = Math.min(JOBS_PER_RUN - firstJobs.length, BROADCASTS_PER_RUN);
   const { data: broadcasts, error: broadcastsError } =
     room > 0 ? await dueJobs().eq("type", "send_broadcast").limit(room) : { data: [], error: null };
   if (broadcastsError) console.error("Failed to fetch broadcast jobs:", broadcastsError);
-  const jobs = [...first, ...(broadcasts ?? [])];
+  const jobs = [...firstJobs, ...(broadcasts ?? [])];
 
   let processed = 0;
   let failed = 0;
@@ -391,6 +404,20 @@ async function processJob(
   job: { id: string; type: string; payload: Json }
 ) {
   switch (job.type) {
+    case AI_REPLY_JOB:
+    case AI_FOLLOW_UP_JOB: {
+      const result = await runAiJob(
+        supabase,
+        job.payload as { conversationId: string },
+        job.type === AI_REPLY_JOB ? "reply" : "follow_up"
+      );
+      console.log(`AI agent ${job.type} ${job.id}: ${result.outcome}${result.reason ? ` (${result.reason})` : ""}`);
+      return;
+    }
+    case AI_REPORT_JOB: {
+      await runDailyReport(supabase, agentWorkspaces());
+      return;
+    }
     case "resume_flow": {
       const payload = job.payload as {
         sessionId: string;

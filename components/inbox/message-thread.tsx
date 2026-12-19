@@ -10,6 +10,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { ContactAvatar } from "@/components/inbox/contact-avatar";
 import { MessageAttachments } from "@/components/inbox/message-attachments";
 import { TemplatePicker } from "@/components/inbox/template-picker";
+import { AiDraft } from "@/components/inbox/ai-draft";
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENT_BYTES } from "@/lib/inbox-upload";
 import { profileUrl } from "@/lib/profile-link";
 import type { InboxAttachment } from "@/lib/inbox-messages";
@@ -467,6 +468,20 @@ export function MessageThread({
       {/* Composer */}
       <div className="border-t border-border p-4">
         <div className="mx-auto max-w-2xl">
+          {conversation && reply?.mode !== "closed" && (
+            <AiDraft
+              conversationId={conversation.id}
+              refreshKey={messages.length}
+              onSent={(sent) => setMessages((prev) => [...prev, ...(sent as Message[])])}
+              onEdit={(text) => {
+                setInput(text);
+                requestAnimationFrame(() => {
+                  autoResize();
+                  textareaRef.current?.focus();
+                });
+              }}
+            />
+          )}
           {reply && reply.mode !== "open" && lastInbound && (
             <p
               role="status"

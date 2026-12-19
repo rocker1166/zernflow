@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { AiAgentCard } from "@/components/settings/ai-agent-card";
+import type { AiAgentMode } from "@/lib/types/database";
 import {
   Settings,
   Key,
@@ -27,6 +29,8 @@ interface WorkspaceSettings {
   hasApiKey: boolean;
   hasAiKey: boolean;
   globalKeywords: string[];
+  /** Set only when the server allows the AI DM agent for this workspace. */
+  aiAgentMode?: AiAgentMode | null;
 }
 
 interface TestResult {
@@ -293,6 +297,13 @@ export function SettingsView({
           </section>
 
           <hr className="border-border" />
+
+          {workspace.aiAgentMode && (
+            <>
+              <AiAgentCard workspaceId={workspace.id} initialMode={workspace.aiAgentMode} />
+              <hr className="border-border" />
+            </>
+          )}
 
           {/* AI Gateway API Key */}
           <section>

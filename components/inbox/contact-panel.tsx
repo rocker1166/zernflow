@@ -9,6 +9,9 @@ import {
   User,
   Hash,
   ExternalLink,
+  Phone,
+  Copy,
+  Check,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
@@ -16,7 +19,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { TagChip } from "@/components/tag-chip";
 import { compareTags } from "@/lib/smart-tags/taxonomy";
 import { ContactAvatar } from "@/components/inbox/contact-avatar";
-import { profileLabel, profileUrl } from "@/lib/profile-link";
+import { profileLabel, profileUrl, whatsappNumber } from "@/lib/profile-link";
 import type { Database, Platform } from "@/lib/types/database";
 
 type Contact = Database["public"]["Tables"]["contacts"]["Row"];
@@ -157,6 +160,10 @@ export function ContactPanel({
               </p>
             )}
             {(() => {
+              const wa = details.channels.find((c) => c.platform === "whatsapp" && whatsappNumber(c.platform_sender_id));
+              return wa ? <PhoneLine number={whatsappNumber(wa.platform_sender_id)!} /> : null;
+            })()}
+            {(() => {
               const ch = details.channels.find((c) => profileUrl(c.platform, c.platform_username, c.platform_sender_id));
               if (!ch) return null;
               return (
@@ -211,7 +218,10 @@ export function ContactPanel({
                       <span className="capitalize text-muted-foreground">
                         {ch.platform}
                       </span>
-                      {ch.platform_username &&
+                      {ch.platform === "whatsapp" && whatsappNumber(ch.platform_sender_id) && (
+                        <span className="truncate text-foreground tabular-nums">{whatsappNumber(ch.platform_sender_id)}</span>
+                      )}
+                      {ch.platform !== "whatsapp" && ch.platform_username &&
                         (profileUrl(ch.platform, ch.platform_username, ch.platform_sender_id) ? (
                           <a
                             href={profileUrl(ch.platform, ch.platform_username, ch.platform_sender_id)!}
@@ -306,6 +316,32 @@ export function ContactPanel({
           Contact not found
         </div>
       )}
+    </div>
+  );
+}
+
+/** The contact's WhatsApp number, tap to call on a phone, with a copy button for the dialler or the CRM. */
+function PhoneLine({ number }: { number: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-1 flex items-center gap-1.5 text-sm">
+      <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+      <a href={`tel:${number.replace(/\s/g, "")}`} className="font-medium tabular-nums hover:underline">
+        {number}
+      </a>
+      <button
+        type="button"
+        aria-label="Copy number"
+        onClick={() => {
+          void navigator.clipboard.writeText(number.replace(/\s/g, "")).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+        className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
+      </button>
     </div>
   );
 }

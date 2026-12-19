@@ -21,6 +21,8 @@ export type BroadcastStatus =
   | "completed"
   | "cancelled";
 export type JobStatus = "pending" | "processing" | "completed" | "failed";
+export type AiAgentMode = "off" | "draft" | "live";
+export type AiReplyStatus = "draft" | "sent" | "dismissed" | "held" | "skipped" | "failed";
 export type TriggerType =
   | "keyword"
   | "postback"
@@ -68,6 +70,93 @@ export interface SequenceStep {
 export interface Database {
   public: {
     Tables: {
+      ai_team_notes: {
+        Row: {
+          id: number;
+          workspace_id: string;
+          scope: string;
+          text: string;
+          added_by: string | null;
+          created_at: string;
+          removed_at: string | null;
+          removed_by: string | null;
+        };
+        Insert: {
+          id?: never;
+          workspace_id: string;
+          scope?: string;
+          text: string;
+          added_by?: string | null;
+          created_at?: string;
+          removed_at?: string | null;
+          removed_by?: string | null;
+        };
+        Update: {
+          scope?: string;
+          text?: string;
+          removed_at?: string | null;
+          removed_by?: string | null;
+        };
+        Relationships: [];
+      };
+      ai_replies: {
+        Row: {
+          id: string;
+          workspace_id: string;
+          conversation_id: string;
+          contact_id: string | null;
+          status: AiReplyStatus;
+          kind: "reply" | "follow_up";
+          trip_key: string | null;
+          messages: Json;
+          intent: string | null;
+          stage: string | null;
+          handoff: string | null;
+          handoff_reason: string | null;
+          lead: Json | null;
+          confidence: number | null;
+          notes: string[] | null;
+          answers_at: string | null;
+          their_message: string | null;
+          model: string | null;
+          input_tokens: number | null;
+          output_tokens: number | null;
+          cache_read_tokens: number | null;
+          error: string | null;
+          sent_at: string | null;
+          sent_by: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          workspace_id: string;
+          conversation_id: string;
+          contact_id?: string | null;
+          status: AiReplyStatus;
+          kind?: "reply" | "follow_up";
+          trip_key?: string | null;
+          messages?: Json;
+          intent?: string | null;
+          stage?: string | null;
+          handoff?: string | null;
+          handoff_reason?: string | null;
+          lead?: Json | null;
+          confidence?: number | null;
+          notes?: string[] | null;
+          answers_at?: string | null;
+          their_message?: string | null;
+          model?: string | null;
+          input_tokens?: number | null;
+          output_tokens?: number | null;
+          cache_read_tokens?: number | null;
+          error?: string | null;
+          sent_at?: string | null;
+          sent_by?: string | null;
+          created_at?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["ai_replies"]["Insert"]>;
+        Relationships: [];
+      };
       workspaces: {
         Row: {
           id: string;
@@ -76,6 +165,7 @@ export interface Database {
           late_api_key_encrypted: string | null;
           ai_api_key: string | null;
           ai_provider: string;
+          ai_agent_mode: AiAgentMode;
           global_keywords: Json | null;
           created_at: string;
           updated_at: string;
@@ -87,6 +177,7 @@ export interface Database {
           late_api_key_encrypted?: string | null;
           ai_api_key?: string | null;
           ai_provider?: string;
+          ai_agent_mode?: AiAgentMode;
           global_keywords?: Json | null;
           created_at?: string;
           updated_at?: string;
@@ -98,6 +189,7 @@ export interface Database {
           late_api_key_encrypted?: string | null;
           ai_api_key?: string | null;
           ai_provider?: string;
+          ai_agent_mode?: AiAgentMode;
           global_keywords?: Json | null;
           updated_at?: string;
         };
@@ -650,6 +742,9 @@ export interface Database {
           last_message_preview: string | null;
           unread_count: number;
           is_automation_paused: boolean;
+          ad_id: string | null;
+          ad_title: string | null;
+          slack_thread_ts: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -667,6 +762,9 @@ export interface Database {
           last_message_preview?: string | null;
           unread_count?: number;
           is_automation_paused?: boolean;
+          ad_id?: string | null;
+          ad_title?: string | null;
+          slack_thread_ts?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -679,6 +777,9 @@ export interface Database {
           last_message_preview?: string | null;
           unread_count?: number;
           is_automation_paused?: boolean;
+          ad_id?: string | null;
+          ad_title?: string | null;
+          slack_thread_ts?: string | null;
           updated_at?: string;
         };
         Relationships: [
@@ -909,6 +1010,7 @@ export interface Database {
           status?: JobStatus;
           attempts?: number;
           last_error?: string | null;
+          run_at?: string;
           claimed_at?: string | null;
         };
         Relationships: [];

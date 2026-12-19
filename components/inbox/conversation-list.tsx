@@ -114,7 +114,7 @@ export function ConversationList({
     };
   }, [workspaceId]);
 
-  const groups = groupTags(tags).filter((g) => g.key === "stage" || g.key === "person" || g.key === "intent");
+  const groups = groupTags(tags).filter((g) => g.key === "stage" || g.key === "person" || g.key === "intent" || g.key === "ai");
   const wears = (c: Conversation, id: string) => Boolean(c.contacts?.contact_tags?.some((t) => t.tag_id === id));
   const wanted = groups
     .map((g) => g.tags.filter((t) => tagIds.includes(t.id)))
@@ -278,7 +278,7 @@ export function ConversationList({
 /** What matters while scanning chats: the stage, who they are and what they want. */
 function RowTags({ tags }: { tags: InboxTag[] }) {
   const shown = tags
-    .filter((t) => t.category === "stage" || t.category === "person" || t.category === "intent")
+    .filter((t) => t.category === "stage" || t.category === "person" || t.category === "intent" || t.category === "ai")
     .sort(compareTags);
   if (shown.length === 0) return null;
   return (

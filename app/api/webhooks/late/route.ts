@@ -9,6 +9,7 @@ import { processComment } from "@/lib/comment-processor";
 import type { Database } from "@/lib/types/database";
 import { messagePreview } from "@/lib/message-preview";
 import { optOutScope, phoneOf, queueOptOut, type OptOutPayload } from "@/lib/whatsapp-opt-out";
+import { queueAiReply } from "@/lib/ai-agent/run";
 
 // ── Zernio API webhook payload ───────────────────────────────────────────────
 
@@ -33,6 +34,8 @@ interface WebhookPayload {
     };
     sentAt: string;
     isRead: boolean;
+    /** Meta ad-click attribution, only on the first message after the click. */
+    referral?: { ad_id?: string; ads_context_data?: { ad_title?: string } | null } | null;
   };
   conversation: {
     id: string;
@@ -289,6 +292,16 @@ async function processMessageEvent(
     return;
   }
 
+  // Remember the Meta ad the chat started from: Meta sends it only on this first message.
+  const adId = msg.referral?.ad_id;
+  if (adId) {
+    await supabase
+      .from("conversations")
+      .update({ ad_id: adId, ad_title: msg.referral?.ads_context_data?.ad_title ?? null })
+      .eq("id", conversation.id)
+      .is("ad_id", null);
+  }
+
   if (contact.existed) {
     await supabase
       .rpc("increment_unread", {
@@ -364,6 +377,17 @@ async function processMessageEvent(
           });
         } catch (err) {
           console.error("Flow execution error:", err);
+        }
+      } else if (!metadata?.quickReplyPayload && !metadata?.postbackPayload) {
+        // No flow owns this message: the AI agent answers it (if switched on for this workspace).
+        try {
+          await queueAiReply(supabase, {
+            workspaceId: channel.workspace_id,
+            conversationId: conversation.id,
+            platform: channel.platform,
+          });
+        } catch (err) {
+          console.error("AI reply queue error:", err);
         }
       }
     }
