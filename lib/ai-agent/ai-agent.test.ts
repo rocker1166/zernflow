@@ -98,7 +98,6 @@ describe("toChat and transcript", () => {
 describe("guard", () => {
   const input = {
     allowedAmounts: new Set([21999, 24999, 23099, 26249, 5000]),
-    allowedPhones: new Set(["6239689033"]),
     allowedHosts: ["kaafila.club", "wa.me"],
   };
 

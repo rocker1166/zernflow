@@ -21,7 +21,6 @@ import type { AgentAnswer, BrainInput } from "./brain";
 import { whatsappNumber } from "@/lib/profile-link";
 import { notesText, renderTeamNotes, signOffFor, type TeamNote } from "./team-notes";
 
-export const OUR_PHONE = "6239689033";
 export const ALLOWED_HOSTS = ["kaafila.club", "instagram.com", "wa.me", "apps.apple.com", "play.google.com"];
 const MIN_CONFIDENCE = 0.6;
 
@@ -49,8 +48,6 @@ export interface Prepared {
   theirNumber: string | null;
   lastInbound: string;
   allowedAmounts: Set<number>;
-  /** Numbers we may give out: ours, and any written in the knowledge base, team notes or the closing line. */
-  allowedPhones: Set<string>;
   theirPhones: Set<string>;
   /** The closing line the code adds to every reply on this platform (null = none). */
   signOff: string | null;
@@ -113,13 +110,6 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
       ...amountsIn(tripKb?.text ?? ""),
       ...amountsIn(notesText(tripNotes)),
     ]),
-    allowedPhones: new Set([
-      OUR_PHONE,
-      ...indianNumbers(kb.global),
-      ...indianNumbers(tripKb?.text ?? ""),
-      ...indianNumbers(notesText(tripNotes)),
-      ...indianNumbers(signOff ?? ""),
-    ]),
     signOff,
     theirPhones: new Set([
       ...indianNumbers(theirText),
@@ -139,7 +129,6 @@ export function withGroupTotals(amounts: number[]): Set<number> {
 export function review(answer: AgentAnswer, p: Prepared): string[] {
   const problems = checkReply(answer.reply, {
     allowedAmounts: p.allowedAmounts,
-    allowedPhones: p.allowedPhones,
     allowedHosts: ALLOWED_HOSTS,
     theirPhones: p.theirPhones,
   });

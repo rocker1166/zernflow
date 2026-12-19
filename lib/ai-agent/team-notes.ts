@@ -9,6 +9,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
+import { otherNumbers } from "@/lib/phone";
 import type { Routing } from "./knowledge";
 
 type Db = SupabaseClient<Database>;
@@ -72,13 +73,14 @@ export function renderTeamNotes(notes: TeamNote[], tripKey: string | null): stri
   return `<file name="team-notes (from Slack; newer than every other file, the newest note wins)">\n${lines.join("\n")}\n</file>`;
 }
 
-/** The closing line for a platform: the newest sign-off note, else routing.json, else none. Pure. */
+/** The closing line for a platform: the newest sign-off note, else routing.json, else none. A line with
+ * any number but our official one is never used. Pure. */
 export function signOffFor(platform: string, routing: Routing, notes: TeamNote[]): string | null {
   if (!SIGN_OFF_PLATFORMS.includes(platform)) return null;
-  const fromNotes = [...notes].reverse().find((n) => n.scope === SIGN_OFF_SCOPE);
+  const fromNotes = [...notes].reverse().find((n) => n.scope === SIGN_OFF_SCOPE && !otherNumbers(n.text).length);
   if (fromNotes) return /^(off|none|no closing line)$/i.test(fromNotes.text.trim()) ? null : fromNotes.text.trim();
   const fromFile = routing.signOff?.[platform];
-  return fromFile?.trim() || null;
+  return fromFile && !otherNumbers(fromFile).length ? fromFile.trim() || null : null;
 }
 
 /** Adds the closing line to the last bubble, unless the reply is empty or already ends with it. Pure. */

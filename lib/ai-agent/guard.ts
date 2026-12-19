@@ -3,13 +3,11 @@
  * The model is told the same rules; this catches the times it slips.
  */
 
-import { indianNumbers } from "@/lib/phone";
+import { otherNumbers } from "@/lib/phone";
 
 export interface GuardInput {
   /** Every rupee amount that appears in the trip facts or the knowledge base. */
   allowedAmounts: Set<number>;
-  /** Phone numbers we may give out (digits only, last 10). */
-  allowedPhones: Set<string>;
   /** Hosts links may point at. */
   allowedHosts: string[];
   /** The person's own number, if they shared it: repeating it back is fine. */
@@ -44,8 +42,9 @@ export function checkReply(bubbles: string[], input: GuardInput): string[] {
   for (const n of rupeeAmounts(all)) {
     if (!input.allowedAmounts.has(n)) problems.push(`₹${n.toLocaleString("en-IN")} is not in the trip facts`);
   }
-  for (const p of indianNumbers(all)) {
-    if (!input.allowedPhones.has(p) && !input.theirPhones?.has(p)) problems.push(`phone ${p} is not ours`);
+  // Only our official number, whatever the knowledge base or a team note says; or their own, read back to them.
+  for (const p of otherNumbers(all)) {
+    if (!input.theirPhones?.has(p)) problems.push(`phone ${p} is not ours`);
   }
   for (const m of all.matchAll(/\bhttps?:\/\/([^\s/?#]+)[^\s]*/gi)) {
     const host = m[1].toLowerCase().replace(/^www\./, "");

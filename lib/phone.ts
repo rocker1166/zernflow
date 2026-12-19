@@ -1,5 +1,9 @@
 /** Finding phone numbers in what people type. Pure. */
 
+/** Kaafila's official number: the only one we ever give out (ten digits, and as people read it). */
+export const OUR_PHONE = "6239689033";
+export const OUR_PHONE_TEXT = "+91 62396 89033";
+
 /** A ten-digit Indian number, with or without +91 / 0091 / 0 and the separators people type. */
 const INDIAN = /(?<!\d)(?:(?:\+|00)?91[\s().-]{0,3}|0)?([6-9](?:[\s().-]{0,2}\d){9})(?!\d)/g;
 /** Any other country, only when they wrote its + or 00. */
@@ -40,4 +44,10 @@ export function sharedPhone(events: { from: "us" | "them"; text: string }[]): st
     }
   }
   return shared;
+}
+
+/** The numbers in a text that are not our official one, Indian ones as ten digits. */
+export function otherNumbers(text: string): string[] {
+  const abroad = phonesIn(text).filter((p) => !/^91\d{10}$/.test(p));
+  return [...new Set([...indianNumbers(text), ...abroad])].filter((p) => p !== OUR_PHONE);
 }

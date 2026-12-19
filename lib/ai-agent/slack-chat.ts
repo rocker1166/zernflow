@@ -5,6 +5,7 @@
  * rules and facts that go live on the next reply (team-notes.ts).
  */
 
+import { OUR_PHONE_TEXT, otherNumbers } from "@/lib/phone";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
 import { createZernioClient } from "@/lib/zernio-client";
@@ -156,20 +157,26 @@ async function applyNoteChanges(
   user: string | null
 ): Promise<string> {
   const lines: string[] = [];
+  // Customers only ever get our official number, so a note with any other one is not kept.
+  const adding = a.add_notes.filter((n) => !otherNumbers(n.text).length);
+  if (adding.length < a.add_notes.length) {
+    lines.push(`🚫 Not saved: it has a phone number that isn't ours. The agent only ever gives out ${OUR_PHONE_TEXT}.`);
+  }
   const removeIds = new Set(a.remove_note_ids.filter((id) => notes.some((n) => n.id === id)));
   // A new closing line replaces the old one.
-  if (a.add_notes.some((n) => n.scope === SIGN_OFF_SCOPE)) {
+  if (adding.some((n) => n.scope === SIGN_OFF_SCOPE)) {
     for (const n of notes) if (n.scope === SIGN_OFF_SCOPE) removeIds.add(n.id);
   }
   for (const n of await removeTeamNotes(db, workspaceId, [...removeIds], user)) {
     lines.push(`🗑️ Removed *#${n.id}*: ${n.text}`);
   }
-  for (const add of a.add_notes.slice(0, 5)) {
+  for (const add of adding.slice(0, 5)) {
     const scope = add.scope === SIGN_OFF_SCOPE || tripKeys.has(add.scope) ? add.scope : "global";
     const saved = await addTeamNote(db, workspaceId, { scope, text: add.text, addedBy: user });
     lines.push(`✅ Saved *#${saved.id}* (${scope === "global" ? "all chats" : scope === SIGN_OFF_SCOPE ? "closing line" : scope}): ${saved.text}`);
   }
   if (!lines.length) return "";
+  if (lines.every((l) => l.startsWith("🚫"))) return lines.join("\n");
   return `${lines.join("\n")}\n_Live on the next reply. To undo, say "forget #id". Say "notes" to see them all._`;
 }
 
