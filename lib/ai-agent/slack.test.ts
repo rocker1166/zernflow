@@ -58,10 +58,16 @@ describe("lead threads", () => {
 
   it("the card pings the channel for a call and carries the facts", () => {
     const card = leadCard(turn(answer()));
-    expect(card).toContain("<!here> *New lead: Asha* on instagram, :telephone_receiver: wants a call: single room price");
+    expect(card).toContain("<!here> *New WARM lead: Asha* on instagram, :telephone_receiver: wants a call: single room price");
     expect(card).toContain("*Number:* 9800000001");
     expect(card).toContain("*Who's coming:* 2 friends");
     expect(card).toContain("dashboard/inbox?c=c1|Open the chat in ZernFlow>");
+  });
+
+  it("the card says hot, warm or booked", () => {
+    expect(leadCard(turn(answer({ stage: "ready_to_book" })))).toContain("*New HOT lead: Asha*");
+    expect(leadCard(turn(answer({ stage: "unclear" })))).toContain("*New WARM lead: Asha*");
+    expect(leadCard(turn(answer({ stage: "booked" })))).toContain("*New message from a booked traveller: Asha*");
   });
 
   it("a held reply says why", () => {
@@ -110,6 +116,22 @@ describe("daily report", () => {
     const text = renderReport(s, "Today");
     expect(text).toContain("To call (1)");
     expect(text).toContain("pets allowed?");
+  });
+
+  it("counts each chat once as hot, warm or cold by its newest turn, and the links sent", () => {
+    const link = ["Book here: https://kaafila.club/trip/kashmir-in-winter-iha9?utm_source=instagram"];
+    const s = summarize([
+      row({ conversation_id: "c1", stage: "ready_to_book", messages: link }),
+      row({ conversation_id: "c1", stage: "curious", messages: link }),
+      row({ conversation_id: "c2", stage: "interested" }),
+      row({ conversation_id: "c3", stage: "not_interested", lead: { phone: "9800000000" } }),
+      row({ conversation_id: "c4", stage: "unclear" }),
+      row({ conversation_id: "c5", stage: "booked" }),
+      row({ conversation_id: "c6", stage: "ready_to_book", status: "draft", messages: link }),
+    ]);
+    expect(s.types).toEqual({ hot: 2, warm: 1, cold: 2, booked: 1 });
+    expect(s.linksShared).toBe(1);
+    expect(renderReport(s, "Today")).toContain("*Leads:* 2 hot · 1 warm · 2 cold · 1 already booked");
   });
 
   it("books the report for 21:00 IST", () => {

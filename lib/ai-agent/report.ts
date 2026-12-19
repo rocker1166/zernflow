@@ -5,6 +5,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
+import { leadType, type LeadType } from "./lead-type";
 import { chatLink, esc } from "./slack";
 
 type Db = SupabaseClient<Database>;
@@ -55,7 +56,10 @@ export interface Stats {
   followUps: number;
   callbacks: Array<{ name: string; platform: string; phone: string; reason: string; conversationId: string }>;
   needPerson: Array<{ name: string; platform: string; reason: string; conversationId: string }>;
-  readyToBook: number;
+  /** Chats by lead type (the SOP's hot / warm / cold), newest turn of each chat. */
+  types: Record<LeadType, number>;
+  /** Chats where our trip page link went out. */
+  linksShared: number;
   byIntent: Record<string, number>;
   byAd: Record<string, number>;
   missingFacts: string[];
@@ -75,7 +79,8 @@ export function summarize(rows: ReplyRow[]): Stats {
     followUps: 0,
     callbacks: [],
     needPerson: [],
-    readyToBook: 0,
+    types: { hot: 0, warm: 0, cold: 0, booked: 0 },
+    linksShared: 0,
     byIntent: {},
     byAd: {},
     missingFacts: [],
@@ -83,6 +88,7 @@ export function summarize(rows: ReplyRow[]): Stats {
   };
   const seen = new Set<string>();
   const missing = new Set<string>();
+  const linked = new Set<string>();
   for (const r of rows) {
     if (r.status === "sent") (r.kind === "follow_up" ? s.followUps++ : s.sent++);
     if (r.status === "draft") (r.notes?.length ? s.held++ : s.drafts++);
@@ -90,12 +96,13 @@ export function summarize(rows: ReplyRow[]): Stats {
     s.tokens.input += r.input_tokens ?? 0;
     s.tokens.output += r.output_tokens ?? 0;
     for (const n of r.notes ?? []) if (n.startsWith("missing fact: ")) missing.add(n.slice(14));
+    if (r.status === "sent" && r.messages?.some((m) => m.includes("kaafila.club/trip/"))) linked.add(r.conversation_id);
     if (seen.has(r.conversation_id)) continue;
     seen.add(r.conversation_id);
     if (r.intent) s.byIntent[r.intent] = (s.byIntent[r.intent] ?? 0) + 1;
     const ad = r.conversations?.ad_title || "not from an ad";
     s.byAd[ad] = (s.byAd[ad] ?? 0) + 1;
-    if (r.stage === "ready_to_book") s.readyToBook++;
+    s.types[leadType(r.stage, (r.handoff ?? "none") !== "none" || !!r.lead?.phone)]++;
     const platform = r.conversations?.platform ?? "";
     if (r.handoff === "human") {
       s.needPerson.push({ name: nameOf(r), platform, reason: r.handoff_reason ?? "", conversationId: r.conversation_id });
@@ -109,6 +116,7 @@ export function summarize(rows: ReplyRow[]): Stats {
       });
     }
   }
+  s.linksShared = linked.size;
   s.missingFacts = [...missing].slice(0, 10);
   return s;
 }
@@ -126,7 +134,8 @@ export function renderReport(s: Stats, title: string): string {
   const L = [
     `*${title}*`,
     `${s.chats} chats · ${s.sent} replies sent · ${s.followUps} follow-ups · ${s.drafts} drafts waiting · ${s.held} held by the guard · ${s.failed} failed`,
-    `Ready to book: ${s.readyToBook}`,
+    `*Leads:* ${s.types.hot} hot · ${s.types.warm} warm · ${s.types.cold} cold${s.types.booked ? ` · ${s.types.booked} already booked` : ""}`,
+    `Booking links shared: ${s.linksShared} · Follow-ups pending for the team: ${s.callbacks.length + s.needPerson.length}`,
   ];
   if (s.callbacks.length) {
     L.push("", `:telephone_receiver: *To call (${s.callbacks.length})*`);

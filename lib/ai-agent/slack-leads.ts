@@ -7,6 +7,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
 import type { AgentAnswer } from "./brain";
+import { leadType } from "./lead-type";
 import { chatLink, esc, slackOn, slackPost } from "./slack";
 
 type Db = SupabaseClient<Database>;
@@ -51,9 +52,10 @@ export function leadCard(t: LeadTurn): string {
     t.tripName ? `*Trip:* ${esc(t.tripName)}` : "",
     t.adTitle ? `*Ad:* ${esc(t.adTitle)}` : "",
   ].filter(Boolean);
+  const type = leadType(a.stage, a.handoff !== "none" || !!a.lead.phone);
   const ping = a.handoff !== "none" ? "<!here> " : "";
   return [
-    `${ping}*New lead: ${who}* on ${t.platform}, ${why}`,
+    `${ping}*New ${type === "booked" ? "message from a booked traveller" : `${type.toUpperCase()} lead`}: ${who}* on ${t.platform}, ${why}`,
     facts.join("  ·  "),
     `<${chatLink(t.conversationId)}|Open the chat in ZernFlow>  ·  ask me anything about it in this thread  ·  ✅ when called`,
   ].join("\n");

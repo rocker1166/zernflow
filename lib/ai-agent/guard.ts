@@ -14,6 +14,10 @@ export interface GuardInput {
   theirPhones?: Set<string>;
 }
 
+/** "We can't guarantee snow", "guarantee nahi hai": the honest answer, not a claim. */
+const NOT_GUARANTEED =
+  /\b(?:can(?:no|['’]?)t|can not|won['’]?t|don['’]?t|isn['’]?t|not|never)\s+(?:\w+\s+){0,2}guarantee[ds]?\b|\bguarantee[ds]?\s+(?:\w+\s+){0,2}(?:nahi|nahin|nhi)\b/gi;
+
 const MAX_BUBBLE = 900;
 const MAX_TOTAL = 1600;
 
@@ -52,7 +56,7 @@ export function checkReply(bubbles: string[], input: GuardInput): string[] {
   }
   if (/free\s+cancell?ation/i.test(all)) problems.push('says "free cancellation"');
   if (/\b(as an ai|language model|i am an ai|i'm an ai|chatbot)\b/i.test(all)) problems.push("talks about being an AI");
-  const claim = all.match(/\b(completely safe|100% safe|totally safe|guarantee[ds]?|(?:most|lots|many|plenty) (?:of )?(?:our |the )?(?:solo |female |women )*(?:group|travell?ers|people|women|girls)|always (?:reachable|available|online)|anytime|24\s*[x*\/]\s*7|round the clock)\b/i);
+  const claim = all.replace(NOT_GUARANTEED, "").match(/\b(completely safe|100% safe|totally safe|guarantee[ds]?|(?:most|lots|many|plenty) (?:of )?(?:our |the )?(?:solo |female |women )*(?:group|travell?ers|people|women|girls)|always (?:reachable|available|online)|anytime|24\s*[x*\/]\s*7|round the clock)\b/i);
   if (claim) problems.push(`claims "${claim[1]}"`);
   // Rupee offers are checked as amounts above; a percentage or a coupon code can only be made up.
   if (/\d\s*%\s*(off|discount)|\bcoupon\b/i.test(all)) problems.push("mentions a % discount or coupon");

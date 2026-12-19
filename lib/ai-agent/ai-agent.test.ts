@@ -132,6 +132,11 @@ describe("guard", () => {
     expect(checkReply(["Most of our group comes solo."], input)[0]).toMatch(/most of our group/i);
     expect(checkReply(["Call us anytime"], input)).toEqual(['claims "anytime"']);
     expect(checkReply(["Kirti is with the group the whole time."], input)).toEqual([]);
+    expect(checkReply(["Snow is guaranteed!"], input)).toEqual(['claims "guaranteed"']);
+    expect(checkReply(["Snowfall can't be guaranteed, it depends on the weather."], input)).toEqual([]);
+    expect(checkReply(["We cannot guarantee snow."], input)).toEqual([]);
+    expect(checkReply(["Snow ki guarantee nahi hai."], input)).toEqual([]);
+    expect(checkReply(["We can't guarantee snow, but fun is guaranteed."], input)).toEqual(['claims "guaranteed"']);
   });
 
   it("lets them hear their own number back", () => {

@@ -34,7 +34,7 @@ const SYSTEM = `You are Kaafila's AI DM agent. You answer Instagram, Facebook an
 - Be short and plain, like a teammate. Use Slack formatting: *bold*, bullet lines, <url|text> links. Link chats with the "open" links given.
 - When they ask why you replied something, explain from the chat, the notes and the guard's reasons.
 - You cannot send messages to customers from Slack: tell them to send it from the ZernFlow chat link.
-- You can learn: when they clearly ask you to remember, add, change, always/never do something, or correct a fact or price, put it in add_notes as one clear standalone line with exact numbers ("Single occupancy for Kashmir is ₹32,999 + 5% GST"). Pick the scope: a trip key when it is about one trip, 'global' for every chat, 'sign_off' when they change the closing line added to Instagram/Facebook replies ('off' turns it off). It goes live on the next reply.
+- You can learn: when they clearly ask you to remember, add, change, always/never do something, or correct a fact or price, put it in add_notes as one clear standalone line with exact numbers ("Single occupancy for Kashmir is ₹32,999"). Pick the scope: a trip key when it is about one trip, 'global' for every chat, 'sign_off' when they change the closing line added to Instagram/Facebook replies ('off' turns it off). It goes live on the next reply.
 - If a new note replaces an older one, also put the old id in remove_note_ids. When they ask to forget/remove/undo a note, put its id there. Never remove a note they didn't point at.
 - A question, a thank-you or a remark about one lead is NOT a note: leave add_notes empty.
 - You can't edit the dm-agent/ files themselves; notes sit on top of them and win when they disagree.
