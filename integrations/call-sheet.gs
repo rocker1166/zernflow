@@ -185,7 +185,7 @@ function apply_(add, fill) {
 /** Serial number and a first status for a row that has none. */
 function dress_(s, row) {
   var no = find_(s, 'S.No');
-  if (no && !s.getRange(row, no).getFormula()) s.getRange(row, no).setFormula('=ROW()-1');
+  if (no && !s.getRange(row, no).getFormula()) s.getRange(row, no).setFormula('=ROW()-1').setNumberFormat('0');
   var st = find_(s, 'Status');
   if (st && !s.getRange(row, st).getDisplayValue()) {
     s.getRange(row, st).setValue(ten_(s.getRange(row, need_(s, 'Number given')).getDisplayValue()) ? 'To call' : 'No number yet');
@@ -256,6 +256,9 @@ function upgrade_() {
     col('S.No').setHorizontalAlignment('center').setFontColor('#78909c');
   }
 
+  // Beside a date column Sheets shows the number as a date.
+  col('S.No').setNumberFormat('0');
+
   // Dates typed as text ("16 Dec 2026", "18/12/26") become real dates, or the day view can't count them.
   var dates = s.getRange(2, at('Date messaged'), last - 1, 1).getValues();
   var fixed = 0;
@@ -317,6 +320,10 @@ function upgrade_() {
     col('ZernFlow chat').setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
     s.setFrozenColumns(at('Name'));
   }
+
+  // "Ad: A Friends Cancel" -> "Ad: Friends Cancel": the first rows came with Ads Manager's own prefix.
+  var from = s.getRange(2, at('Came from'), last - 1, 1);
+  from.setValues(from.getDisplayValues().map(function (r) { return [r[0].replace(/^Ad: [A-Z]\d? /, 'Ad: ')]; }));
 
   todo_(s);
   days_(s);
@@ -381,7 +388,7 @@ function todo_(s) {
   );
   v.getRange('E8:E200').setNumberFormat('0%');
   v.getRange('F8:F200').setNumberFormat('d mmm');
-  v.getRange('A8:I200').setWrap(true);
+  v.getRange('A8:I200').setWrap(true).setHorizontalAlignment('left');
   [120, 170, 110, 105, 85, 85, 260, 130, 150].forEach(function (w, i) { v.setColumnWidth(i + 1, w); });
   v.setFrozenRows(7);
 }
@@ -407,7 +414,8 @@ function days_(s) {
   v.getRange('G4').setFormula(each('COUNTIFS(' + wrote + '"Interested")'));
   v.getRange('H4').setFormula(each('COUNTIFS(' + wrote + '"Not interested")'));
   v.getRange('I4').setFormula(each('COUNTIFS(' + wrote + '"Booked")'));
-  v.getRange('A4:A400').setNumberFormat('ddd, d mmm').setHorizontalAlignment('left');
+  v.getRange('A4:A400').setNumberFormat('ddd, d mmm');
+  v.getRange('A3:I400').setHorizontalAlignment('left');
   v.getRange('D4:D400').setNumberFormat('0%');
   for (var i = 1; i <= 9; i++) v.setColumnWidth(i, 105);
   v.setFrozenRows(3);

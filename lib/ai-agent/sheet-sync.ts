@@ -69,7 +69,8 @@ export function planSheet(chats: ChatRow[], calls: CallRow[], now: number): Shee
 
 /** Which ad brought them, and the way to their chat. */
 function origin(chat: ChatRow, ads: Map<string, string>): SheetValues {
-  const ad = chat.ad_id ? `Ad: ${ads.get(chat.ad_id) ?? "name unknown"}` : chat.platform === "whatsapp" ? "WhatsApp" : "Instagram, no ad seen";
+  // Ads Manager names start with a test letter ("A2 Kirti Kashmir Chalein"), which means nothing to a caller.
+  const ad = chat.ad_id ? `Ad: ${(ads.get(chat.ad_id) ?? "name unknown").replace(/^[A-Z]\d? /, "")}` : chat.platform === "whatsapp" ? "WhatsApp" : "Instagram, no ad seen";
   return { "Came from": ad, "ZernFlow chat": chatLink(chat.id) };
 }
 

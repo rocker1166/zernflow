@@ -68,7 +68,7 @@ describe("what goes on the calling sheet", () => {
     const seen = [chat("asha", { user: "asha", ad: ["1", null] }), chat("x", { user: "x", ad: ["1", "A_Friends-Cancel_IG"], added: true })];
     const [f] = planSheet(seen, calls, NOW).fill;
     expect(f.username).toBe("asha");
-    expect(f.values["Came from"]).toMatch(/^Ad: .*Friends/);
+    expect(f.values["Came from"]).toBe("Ad: Friends Cancel");
     expect(f.values["ZernFlow chat"]).toMatch(/inbox\?c=asha$/);
     expect(planSheet([{ ...seen[0], sheet_added_at: "2026-12-22T06:05:00Z" }], calls, NOW).fill).toEqual([]);
   });
