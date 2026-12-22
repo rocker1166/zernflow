@@ -60,7 +60,11 @@ function ask_(body) {
 
 /** Run by hand, once: adds the new columns and the two views, and starts the 5-minute timer. Safe to run again. */
 function setup() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(300000);
   var did = upgrade_();
+  SpreadsheetApp.flush();
+  lock.releaseLock();
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'collect') ScriptApp.deleteTrigger(t);
   });
