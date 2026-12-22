@@ -6,6 +6,7 @@
  * Runs from the jobs cron. Off unless the workspace is listed in AI_AGENT_WORKSPACES and its mode is draft or live.
  */
 
+import { kickJobsAfter } from "./kick";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/lib/types/database";
 import { createZernioClient, type Zernio } from "@/lib/zernio-client";
@@ -30,8 +31,11 @@ type Db = SupabaseClient<Database>;
 
 export const AI_REPLY_JOB = "ai_reply";
 export const AI_FOLLOW_UP_JOB = "ai_follow_up";
-/** Wait this long after their last message, so three quick messages get one answer. */
-export const REPLY_DELAY_MS = 40_000;
+/**
+ * Wait this long after their last message, so three quick messages get one answer. Each new message restarts it.
+ * 15 s, not 40 (Suman, 22 Dec 2026): with the kick below the whole answer now takes about 20 to 25 s.
+ */
+export const REPLY_DELAY_MS = 15_000;
 const FOLLOW_UP_DELAY_MS = 20 * 60 * 60 * 1000;
 /** Below this, a reply waits for a person even in live mode. */
 const PLATFORMS = (process.env.AI_AGENT_PLATFORMS || "instagram,facebook,whatsapp").split(",").map((p) => p.trim());
@@ -70,9 +74,9 @@ export async function queueAiReply(
       .eq("type", AI_REPLY_JOB)
       .eq("status", "pending")
       .eq("payload->>conversationId", args.conversationId);
-    return true;
-  }
-  if (error) throw new Error(`Could not queue the AI reply: ${error.message}`);
+  } else if (error) throw new Error(`Could not queue the AI reply: ${error.message}`);
+  // Answer when it is due, not at the next minute's cron.
+  kickJobsAfter(args.conversationId, REPLY_DELAY_MS + 1_000);
   return true;
 }
 
