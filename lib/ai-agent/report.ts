@@ -184,6 +184,13 @@ export async function runDailyReport(db: Db, workspaceIds: string[]): Promise<vo
   if (slackOn()) {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
     const day = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
+    // The ads-to-booking picture comes first. If it can't be posted, the agent's own report still goes out.
+    const { funnelOn, funnelReport } = await import("./funnel");
+    if (funnelOn() && workspaceIds[0]) {
+      await funnelReport(db, workspaceIds[0])
+        .then((text) => slackPost({ text }))
+        .catch((e) => console.error("Funnel report:", e instanceof Error ? e.message : e));
+    }
     for (const ws of workspaceIds) {
       const stats = summarize(await recentReplies(db, ws, since));
       await slackPost({ text: renderReport(stats, `AI DM agent, last 24 hours (${day})`) });
