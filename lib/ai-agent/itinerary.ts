@@ -75,43 +75,63 @@ export function linkedSlugs(text: string): string[] {
 }
 
 /**
- * Pure: which PDFs go with this reply. Asked for = always; linked = only the first time in this chat. `openingSlug` is
- * the chat's trip on our opening reply: it goes too, unless the reply already carries another trip's PDF.
+ * Pure: which PDFs go with this reply (Suman, 22 Dec 2026: only the trip the traveller came for, unless they ask for another).
+ * - The PDF they asked for: always.
+ * - The chat's own trip (`tripSlug`): on our opening reply, or the first time the reply links to it.
+ * Other trips the reply only lists or links get no PDF.
  */
 export function pdfsFor(
   reply: string[],
   askedSlug: string,
   available: Itinerary[],
   alreadySent: string[],
-  openingSlug = ""
+  tripSlug = "",
+  opening = false
 ): Itinerary[] {
-  const linked = linkedSlugs(reply.join("\n")).filter((s) => !alreadySent.includes(s));
-  const want = [...new Set([askedSlug.trim().toLowerCase(), ...linked])];
-  const found = want.flatMap((s) => available.find((p) => p.slug === s) ?? []);
-  const opening = available.find((p) => p.slug === openingSlug && !alreadySent.includes(p.slug));
-  return (found.length || !opening ? found : [opening]).slice(0, MAX_PER_REPLY);
+  const asked = askedSlug.trim().toLowerCase();
+  // Asking for another trip's PDF on the opening reply gets that one only, not ours as well.
+  const openingCounts = opening && (!asked || asked === tripSlug);
+  const own = !!tripSlug && !alreadySent.includes(tripSlug) && (openingCounts || linkedSlugs(reply.join("\n")).includes(tripSlug));
+  const want = [...new Set([asked, own ? tripSlug : ""])].filter(Boolean);
+  return want.flatMap((s) => available.find((p) => p.slug === s) ?? []).slice(0, MAX_PER_REPLY);
 }
 
-/** Pure: the PDF they asked for always comes with the trip's link. */
+/** The PDF's file name as people read it: "Kashmir in Winter 23-29 Jan 2027". */
+function pdfTitle(p: Itinerary): string {
+  return p.name.replace(/^Kaafila\s+/, "").replace(/\.pdf$/i, "");
+}
+
+/**
+ * Pure: a reply that carries PDFs links to each trip and says the plan is attached. Adds what is missing to the first
+ * bubble, so a PDF never arrives without a word about it.
+ */
 export function withTripLink(reply: string[], pdfs: Itinerary[], platform: string): string[] {
-  const linked = linkedSlugs(reply.join("\n"));
+  if (!reply.length || !pdfs.length) return reply;
+  const text = reply.join("\n");
+  const linked = linkedSlugs(text);
   const missing = pdfs.filter((p) => !linked.includes(p.slug));
-  if (!reply.length || !missing.length) return reply;
+  const says = /\b(?:pdf|attached)\b/i.test(text);
+  if (says && !missing.length) return reply;
+  const lines = [
+    says ? "" : `The full day-by-day plan is attached: ${pdfs.map(pdfTitle).join(", ")}.`,
+    missing.length ? `Trip page: ${missing.map((p) => bookingUrl(p.slug, platform)).join("\n")}` : "",
+  ].filter(Boolean);
   const [first, ...rest] = reply;
-  return [`${first}\n\nTrip page: ${missing.map((p) => bookingUrl(p.slug, platform)).join("\n")}`, ...rest];
+  return [`${first}\n\n${lines.join("\n")}`, ...rest];
 }
 
 /** What the model is told about the PDFs. Pure. */
-export function itineraryRule(available: Itinerary[], alreadySent: string[], openingSlug = ""): string {
-  if (!available.length) return "Itinerary PDF: none for this trip. Share the trip link instead, and don't mention a PDF.";
-  const opening = available.some((p) => p.slug === openingSlug && !alreadySent.includes(p.slug));
+export function itineraryRule(available: Itinerary[], alreadySent: string[], tripSlug = "", opening = false): string {
+  const own = available.find((p) => p.slug === tripSlug);
+  if (!own) return "Itinerary PDF: none for the trip this chat is about. Share the trip link instead, and don't mention a PDF unless they ask for one.";
+  const openingSlug = opening && !alreadySent.includes(tripSlug) ? tripSlug : "";
   return [
+    "Only for travellers. Creators, would-be hosts, partners and job seekers get no trip details and no PDF.",
     ...(opening
-      ? [`This is our OPENING reply: the code attaches the ${openingSlug} itinerary PDF to it whatever they asked. Answer them, put that trip's link in the reply and say in a few words that the full day-by-day plan is attached.`]
+      ? [`This is our OPENING reply: if they are a traveller, the code attaches the ${openingSlug} itinerary PDF to it whatever they asked. Answer them, put that trip's link in the reply and say in a few words that the full day-by-day plan is attached.`]
       : []),
-    "Itinerary PDFs we can attach in this chat:",
-    ...available.map((p) => `- ${p.slug}: ${alreadySent.includes(p.slug) ? "ALREADY SENT in this chat" : "not sent yet"}`),
-    "The code attaches a trip's PDF by itself when your reply has that trip's link and it wasn't sent yet. Then say in a few words that the day-by-day PDF is attached.",
+    `The trip this chat is about: ${tripSlug} (${alreadySent.includes(tripSlug) ? "its PDF was ALREADY SENT in this chat" : "PDF not sent yet"}). The code attaches its PDF by itself the first time your reply has its link; then say in a few words that the day-by-day PDF is attached.`,
+    `Other trips with a PDF: ${available.filter((p) => p.slug !== tripSlug).map((p) => p.slug).join(", ") || "none"}. Their PDF goes only when they ask for that trip's itinerary or PDF (set "pdf" to its slug). Listing or linking another trip sends no PDF: don't say one is attached.`,
     'They ask for the itinerary, the full plan, the details or a PDF: put the trip link in the reply and set "pdf" to the trip\'s slug (also when it was sent before and they ask for it again). In every other case leave "pdf" empty.',
     "Never say we will send the plan or PDF later, and don't use sending the plan as the reason to ask for their number: they get it here. Use another reason (a call to help them book, the offer, their questions).",
   ].join("\n");
@@ -162,10 +182,12 @@ export async function sendItinerary(supabase: Db, zernio: Zernio, to: SendTarget
 
 /** The PDFs that go with a draft a person just sent from the Inbox. Never throws; returns the names that failed. */
 export async function sendDraftItineraries(supabase: Db, zernio: Zernio, to: SendTarget, reply: string[]): Promise<string[]> {
-  if (!linkedSlugs(reply.join("\n")).length) return [];
+  const linked = linkedSlugs(reply.join("\n"));
+  // A draft that links to exactly one trip carries that trip's PDF; a list of trips carries none.
+  if (linked.length !== 1) return [];
   const [pdfs, trips, sent] = await Promise.all([loadItineraries(), fetchOpenTrips(), sentItineraries(supabase, to.conversationId)]);
   const failed: string[] = [];
-  for (const pdf of pdfsFor(reply, "", sendable(pdfs, trips), sent)) {
+  for (const pdf of pdfsFor(reply, "", sendable(pdfs, trips), sent, linked[0])) {
     try {
       await sendItinerary(supabase, zernio, to, pdf);
     } catch (err) {

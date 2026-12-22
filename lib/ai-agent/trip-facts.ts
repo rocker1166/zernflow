@@ -162,12 +162,20 @@ export function catalogueAmounts(trips: TripCard[]): number[] {
  */
 export function mentionedTrip(trips: TripCard[], theirText: string, exceptSlug?: string | null): TripCard | null {
   const text = ` ${theirText.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
-  const COMMON = new Set(["winter", "summer", "trip", "trek", "with", "days", "summit", "expedition", "valley", "houseboat", "weekend"]);
+  // Words any traveller uses ("solo travel", "travel page"): never enough to name a trip.
+  const COMMON = new Set([
+    "winter", "summer", "trip", "trips", "trek", "treks", "with", "days", "summit", "expedition", "valley", "houseboat", "weekend",
+    "travel", "travels", "traveller", "travellers", "traveler", "travelers", "slow", "second", "edition", "first", "third",
+    "group", "women", "girls", "solo", "escape", "retreat", "holiday", "journey", "adventure", "camping", "tour",
+  ]);
   for (const t of trips) {
     if (t.slug === exceptSlug) continue;
     const words = [t.destinationName ?? "", ...t.title.split(/[^A-Za-z]+/)]
       .map((w) => w.toLowerCase())
       .filter((w) => w.length >= 5 && !COMMON.has(w));
+    // The place itself counts at any length ("Bir"); other title words only when long and not everyday words.
+    const place = (t.destinationName ?? "").toLowerCase().trim();
+    if (place.length >= 3 && !COMMON.has(place) && text.includes(` ${place} `)) return t;
     if (words.some((w) => text.includes(` ${w} `))) return t;
   }
   return null;

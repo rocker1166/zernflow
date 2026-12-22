@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isTeamMessage, normalizeText, type ChatLine } from "./chat";
 import { itineraryRule, linkedSlugs, loadItineraries, matchesTrip, pdfsFor, sendable, withTripLink, type Itinerary } from "./itinerary";
 import { sendBubbles } from "./run";
+import { attachPdfs, isTraveller, type Prepared } from "./prepare";
+import type { AgentAnswer } from "./brain";
+import { mentionedTrip } from "./trip-facts";
 import { turnLine, type LeadTurn } from "./slack-leads";
 
 const pdf = (slug: string, extra: Partial<Itinerary> = {}): Itinerary => ({
@@ -20,37 +23,44 @@ const bir = pdf("bir-2");
 const LINK = "Here you go: https://kaafila.club/trip/kashmir-1?utm_source=instagram";
 
 describe("which PDF goes with a reply", () => {
-  it("goes with the trip link, once per chat", () => {
-    expect(pdfsFor([LINK], "", [kashmir, bir], [])).toEqual([kashmir]);
-    expect(pdfsFor([LINK], "", [kashmir, bir], ["kashmir-1"])).toEqual([]);
-    expect(pdfsFor(["It's ₹21,999 per person."], "", [kashmir], [])).toEqual([]);
+  it("the chat's own trip: with its link, once per chat", () => {
+    expect(pdfsFor([LINK], "", [kashmir, bir], [], "kashmir-1")).toEqual([kashmir]);
+    expect(pdfsFor([LINK], "", [kashmir, bir], ["kashmir-1"], "kashmir-1")).toEqual([]);
+    expect(pdfsFor(["It's ₹21,999 per person."], "", [kashmir], [], "kashmir-1")).toEqual([]);
+  });
+
+  it("another trip only when they ask for it, never for a link in a list", () => {
+    const list = [`${LINK}\nhttps://kaafila.club/trip/bir-2`];
+    expect(pdfsFor(list, "", [kashmir, bir], [], "kashmir-1")).toEqual([kashmir]);
+    expect(pdfsFor(["https://kaafila.club/trip/bir-2"], "", [kashmir, bir], [], "kashmir-1")).toEqual([]);
+    expect(pdfsFor(["Sure!"], "bir-2", [kashmir, bir], [], "kashmir-1")).toEqual([bir]);
+    expect(pdfsFor(["Sure!"], "bir-2", [kashmir, bir], [], "kashmir-1", true)).toEqual([bir]);
   });
 
   it("goes again when they ask for it, and only if we have one", () => {
-    expect(pdfsFor(["Sure!"], "kashmir-1", [kashmir], ["kashmir-1"])).toEqual([kashmir]);
-    expect(pdfsFor([LINK], "kashmir-1", [kashmir], [])).toEqual([kashmir]);
-    expect(pdfsFor([LINK], "other-3", [], [])).toEqual([]);
+    expect(pdfsFor(["Sure!"], "kashmir-1", [kashmir], ["kashmir-1"], "kashmir-1")).toEqual([kashmir]);
+    expect(pdfsFor([LINK], "kashmir-1", [kashmir], [], "kashmir-1")).toEqual([kashmir]);
+    expect(pdfsFor([LINK], "other-3", [], [], "kashmir-1")).toEqual([]);
   });
 
   it("goes with our opening reply, asked for or not", () => {
-    expect(pdfsFor(["It's ₹21,999 per person."], "", [kashmir, bir], [], "kashmir-1")).toEqual([kashmir]);
-    expect(pdfsFor(["Hey!"], "", [kashmir], ["kashmir-1"], "kashmir-1")).toEqual([]);
-    expect(pdfsFor(["https://kaafila.club/trip/bir-2"], "", [kashmir, bir], [], "kashmir-1")).toEqual([bir]);
-    expect(pdfsFor(["Hey!"], "", [bir], [], "kashmir-1")).toEqual([]);
-    expect(itineraryRule([kashmir], [], "kashmir-1")).toContain("OPENING reply");
-    expect(itineraryRule([kashmir], [], "")).not.toContain("OPENING");
-  });
-
-  it("sends two at most", () => {
-    const many = ["a", "b", "c"].map((s) => pdf(s));
-    expect(pdfsFor(["a", "b", "c"].map((s) => `https://kaafila.club/trip/${s}`), "", many, [])).toHaveLength(2);
+    expect(pdfsFor(["It's ₹21,999 per person."], "", [kashmir, bir], [], "kashmir-1", true)).toEqual([kashmir]);
+    expect(pdfsFor(["Hey!"], "", [kashmir], ["kashmir-1"], "kashmir-1", true)).toEqual([]);
+    expect(pdfsFor(["Hey!"], "", [bir], [], "kashmir-1", true)).toEqual([]);
+    expect(itineraryRule([kashmir], [], "kashmir-1", true)).toContain("OPENING reply");
+    expect(itineraryRule([kashmir], [], "kashmir-1", false)).not.toContain("OPENING");
+    expect(itineraryRule([bir], [], "kashmir-1", true)).toContain("none for the trip this chat is about");
   });
 
   it("always comes with the trip link", () => {
+    expect(withTripLink(["Hello!"], [kashmir], "instagram")[0]).toMatch(/plan is attached: .+\.\nTrip page: /);
+    expect(withTripLink([`Open trips:\n${LINK}`], [kashmir], "instagram")[0]).toContain("plan is attached:");
+    expect(withTripLink([`Plan attached: ${LINK}`], [kashmir], "instagram")).toEqual([`Plan attached: ${LINK}`]);
     const out = withTripLink(["Sure, attached!", "Your number?"], [kashmir], "instagram");
+    expect(out[0]).not.toContain("plan is attached:");
     expect(linkedSlugs(out[0])).toEqual(["kashmir-1"]);
     expect(out[1]).toBe("Your number?");
-    expect(withTripLink([LINK], [kashmir], "instagram")).toEqual([LINK]);
+    expect(withTripLink([LINK], [], "instagram")).toEqual([LINK]);
   });
 
   it("is never sent when the live price or date moved on", () => {
@@ -64,8 +74,8 @@ describe("which PDF goes with a reply", () => {
   });
 
   it("tells the model what it can attach", () => {
-    expect(itineraryRule([], [])).toContain("don't mention a PDF");
-    expect(itineraryRule([kashmir, bir], ["kashmir-1"])).toMatch(/kashmir-1: ALREADY SENT[\s\S]*bir-2: not sent yet/);
+    expect(itineraryRule([], [], "kashmir-1")).toContain("don't mention a PDF");
+    expect(itineraryRule([kashmir, bir], ["kashmir-1"], "kashmir-1")).toMatch(/kashmir-1 \(its PDF was ALREADY SENT[\s\S]*Other trips with a PDF: bir-2/);
   });
 
   it("reads only PDFs that have their facts file", async () => {
@@ -152,5 +162,37 @@ describe("sending", () => {
   it("shows in the Slack thread", () => {
     const t = { theirMessage: "hi", status: "sent", problems: [], answer: { reply: ["ok"] }, pdfs: ["A.pdf", "B.pdf"], failedPdfs: ["B.pdf"] } as unknown as LeadTurn;
     expect(turnLine(t)).toMatch(/:paperclip: A\.pdf\n:warning: .*B\.pdf/);
+  });
+});
+
+describe("only travellers get trip PDFs", () => {
+  const prepared = (openingSlug: string) =>
+    ({ pdfs: [kashmir, bir], sentPdfs: [], tripSlug: "kashmir-1", opening: !!openingSlug, platform: "instagram" }) as unknown as Prepared;
+  const answer = (over: Partial<AgentAnswer>) =>
+    ({ reply: ["Thanks for reaching out! Our team will get in touch."], intent: "greeting", handoff: "none", pdf: "", ...over }) as AgentAnswer;
+
+  it("the opening reply to a traveller carries the PDF", () => {
+    expect(attachPdfs(answer({ traveller: true }), prepared("kashmir-1"))).toEqual([kashmir]);
+    expect(attachPdfs(answer({}), prepared("kashmir-1"))).toEqual([kashmir]);
+  });
+
+  it("a creator, would-be host or job seeker gets none, even with a link or an ask", () => {
+    for (const over of [{ traveller: false }, { intent: "partnership" as const }, { intent: "job" as const }]) {
+      const a = answer({ ...over, reply: [LINK], pdf: "kashmir-1" });
+      expect(attachPdfs(a, prepared("kashmir-1"))).toEqual([]);
+      expect(a.reply).toEqual([LINK]);
+    }
+    expect(isTraveller({ traveller: undefined, intent: "price" })).toBe(true);
+  });
+
+  it("everyday words never name another trip", () => {
+    const trips = [
+      { slug: "bir-2", title: "Slow Travel in Bir with Nimisha: Second Edition", destinationName: "Bir" },
+      { slug: "kashmir-1", title: "Kashmir in Winter with kirti", destinationName: "Kashmir" },
+    ] as never;
+    expect(mentionedTrip(trips, "I run a solo travel page, second edition of my women's trip", "kashmir-1")).toBeNull();
+    expect(mentionedTrip(trips, "Is the Nimisha trip still open?", "kashmir-1")?.slug).toBe("bir-2");
+    expect(mentionedTrip(trips, "Do you have the Bir trip itinerary?", "kashmir-1")?.slug).toBe("bir-2");
+    expect(mentionedTrip(trips, "birthday trip for my friend", "kashmir-1")).toBeNull();
   });
 });

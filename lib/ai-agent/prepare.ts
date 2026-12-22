@@ -61,8 +61,9 @@ export interface Prepared {
   /** Itinerary PDFs that may go out now, and the ones this chat already got. */
   pdfs: Itinerary[];
   sentPdfs: string[];
-  /** The trip whose PDF the opening reply carries; empty when this is not the opening reply. */
-  openingSlug: string;
+  /** The trip this chat is about (the one they named, else the ad's or the default), and whether this is our opening reply. */
+  tripSlug: string;
+  opening: boolean;
 }
 
 export function lastInboundText(chat: ChatLine[]): string {
@@ -90,7 +91,8 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
   // The full trip last: it carries every room price, the list only the lowest.
   const pdfs = sendable(await loadItineraries(), [...openTrips, ...bookable.filter((t) => openTrips.some((o) => o.slug === t.slug))]);
   // The trip they named wins over the one the ad or the default picked.
-  const openingSlug = s.opening && !s.followUp ? (otherTrip?.slug ?? trip?.slug ?? "") : "";
+  const tripSlug = otherTrip?.slug ?? trip?.slug ?? "";
+  const opening = !!s.opening && !s.followUp;
   const teamBlock = renderTeamNotes(notes, tripKey);
 
   const context = [
@@ -99,7 +101,7 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
     s.platform === "whatsapp"
       ? `Channel rule: WhatsApp. We already have their number${theirNumber ? ` (${theirNumber})` : ""}. Never ask for it; when the team must step in, say our team will call them on this number.`
       : "Channel rule: Instagram/Facebook. The team can only call them if they share their number.",
-    itineraryRule(pdfs, sentPdfs, openingSlug),
+    itineraryRule(pdfs, sentPdfs, tripSlug, opening),
     s.platform === "whatsapp" ? "" : numberRule(s.chat, indianNumbers(theirText).length > 0),
     `Their name on ${s.platform}: ${s.contactName ?? "unknown"}`,
     s.adTitle ? `They came from the Meta ad "${s.adTitle}"` : s.adId ? "They came from one of our Meta ads" : "Not from a known ad",
@@ -134,7 +136,8 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
     platform: s.platform,
     pdfs,
     sentPdfs,
-    openingSlug,
+    tripSlug,
+    opening,
     theirPhones: new Set([
       ...indianNumbers(theirText),
       ...(s.waSenderId ? [s.waSenderId.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "")] : []),
@@ -149,13 +152,20 @@ export function withGroupTotals(amounts: number[]): Set<number> {
   return out;
 }
 
+/** Pure: the person writes as a possible traveller, not a partner or job seeker. */
+export function isTraveller(a: Pick<AgentAnswer, "traveller" | "intent">): boolean {
+  return a.traveller !== false && a.intent !== "partnership" && a.intent !== "job";
+}
+
 /** Not for an opening PDF: these chats aren't about a trip they might book. */
 const NO_OPENING_PDF = new Set<AgentAnswer["intent"]>(["spam", "complaint", "existing_booking"]);
 
 /** The PDFs that go with this answer. Adds the trip link to the answer when a PDF goes and the answer has no link to it. */
 export function attachPdfs(answer: AgentAnswer, p: Prepared): Itinerary[] {
-  const opening = answer.handoff !== "human" && !NO_OPENING_PDF.has(answer.intent) ? p.openingSlug : "";
-  const pdfs = answer.reply.length ? pdfsFor(answer.reply, answer.pdf ?? "", p.pdfs, p.sentPdfs, opening) : [];
+  // Trip PDFs are for travellers only: never for a creator, a would-be host or a job seeker.
+  if (!isTraveller(answer)) return [];
+  const opening = p.opening && answer.handoff !== "human" && !NO_OPENING_PDF.has(answer.intent);
+  const pdfs = answer.reply.length ? pdfsFor(answer.reply, answer.pdf ?? "", p.pdfs, p.sentPdfs, p.tripSlug, opening) : [];
   answer.reply = withTripLink(answer.reply, pdfs, p.platform);
   return pdfs;
 }
@@ -167,6 +177,9 @@ export function review(answer: AgentAnswer, p: Prepared, pdfs: Itinerary[] = [])
     allowedHosts: ALLOWED_HOSTS,
     theirPhones: p.theirPhones,
   });
+  if (!isTraveller(answer) && (/kaafila\.club\/trip\//i.test(answer.reply.join("\n")) || amountsIn(answer.reply.join("\n")).size)) {
+    problems.push("trip details to someone who is not a traveller");
+  }
   if (/\bpdf\b/i.test(answer.reply.join("\n")) && !pdfs.length && !p.sentPdfs.length) problems.push("talks about a PDF, but none goes with it");
   if (answer.confidence < MIN_CONFIDENCE) problems.push(`low confidence (${answer.confidence})`);
   if (answer.handoff === "human") problems.push(`team needed: ${answer.handoff_reason || "no reason given"}`);

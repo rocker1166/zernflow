@@ -18,6 +18,8 @@ export const INTENTS = [
   "greeting",
   "callback",
   "other_trip",
+  "partnership",
+  "job",
   "existing_booking",
   "complaint",
   "spam",
@@ -39,6 +41,8 @@ export interface AgentAnswer {
   sources: string[];
   /** Slug of the trip whose itinerary PDF they asked for, or empty. */
   pdf?: string;
+  /** They may travel with us as a customer. False for hosts, creators, partners, job seekers. Missing = true. */
+  traveller?: boolean;
 }
 
 const S = (description?: string) => ({ type: "STRING", ...(description ? { description } : {}) });
@@ -50,7 +54,11 @@ const ANSWER_SCHEMA = {
       items: { type: "STRING" },
       description: "Our next message, as 0 to 3 short chat bubbles. A list (trips, options) goes inside ONE bubble, one item per line. Empty array = send nothing.",
     },
-    intent: { type: "STRING", enum: [...INTENTS], description: "What their latest messages are mainly about." },
+    intent: {
+      type: "STRING",
+      enum: [...INTENTS],
+      description: "What their latest messages are mainly about. partnership = creator collab, hosting with us, agency/hotel/vendor business; job = asking for work.",
+    },
     stage: { type: "STRING", enum: [...STAGES], description: "How close they are to booking." },
     handoff: {
       type: "STRING",
@@ -73,6 +81,11 @@ const ANSWER_SCHEMA = {
       description: "0 to 1: how sure you are that every fact in the reply is in the facts and fits the question.",
     },
     missing_fact: S("A fact they asked for that is not in the facts or knowledge base. Empty if none."),
+    traveller: {
+      type: "BOOLEAN",
+      description:
+        "true if they write as someone who may travel with us (or you can't tell yet, e.g. only 'hi'). false for creators/influencers, collaboration or barter asks, people who want to host or list their own trips, agencies, hotels, vendors, job seekers.",
+    },
     pdf: S("Slug of the trip whose itinerary PDF to attach, only when they asked for the itinerary, plan, details or PDF. Else empty."),
     sources: {
       type: "ARRAY",
@@ -81,8 +94,8 @@ const ANSWER_SCHEMA = {
         "Before writing the reply: each fact you will state, with the exact line of trip_facts or the knowledge base it comes from. A fact with no line must not be in the reply.",
     },
   },
-  required: ["reply", "intent", "stage", "handoff", "handoff_reason", "lead", "confidence", "missing_fact", "sources", "pdf"],
-  propertyOrdering: ["intent", "stage", "missing_fact", "sources", "handoff", "handoff_reason", "lead", "confidence", "pdf", "reply"],
+  required: ["reply", "intent", "stage", "handoff", "handoff_reason", "lead", "confidence", "missing_fact", "sources", "pdf", "traveller"],
+  propertyOrdering: ["intent", "stage", "missing_fact", "sources", "handoff", "handoff_reason", "lead", "confidence", "traveller", "pdf", "reply"],
 };
 
 const INSTRUCTIONS = `You answer Instagram, Facebook and WhatsApp messages for Kaafila, a group-travel company in India, as the Kaafila team.
