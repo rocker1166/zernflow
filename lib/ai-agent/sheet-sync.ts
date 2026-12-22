@@ -22,8 +22,6 @@ const DAY_MS = 24 * 3600_000;
 const ADD_DAYS = 7;
 /** A number shared later still reaches the row for this long. */
 const FILL_DAYS = 14;
-/** Smart tags say who is a creator or an agency about a minute after they write; wait for them, but not forever. */
-const TAG_WAIT_MS = 10 * 60_000;
 /** Each new person costs one Zernio read (60 a minute, shared with the live replies). The rest go next time. */
 const ADD_PER_RUN = 10;
 /** The first run fills every row the team typed before this existed, and the script writes slowly. */
@@ -40,11 +38,10 @@ export interface SheetPlan {
 export function planSheet(chats: ChatRow[], calls: CallRow[], now: number): SheetPlan {
   const ads = adNames(chats.map((c) => ({ ad_id: c.ad_id, ad_title: c.ad_title ?? null })));
   const byId = new Map(chats.map((c) => [c.id, c]));
-  const ready = chats.filter((c) => c.contacts?.contact_tagging?.tagged_at || now - Date.parse(c.created_at) > TAG_WAIT_MS);
   const plan: SheetPlan = { add: [], fill: [], found: [] };
   const phones = new Set<string>();
   const filled = new Set<number>();
-  for (const p of peopleOf(ready)) {
+  for (const p of peopleOf(chats)) {
     const chat = byId.get(p.conversationId)!;
     const row = rowOf(p, calls);
     if (row) {

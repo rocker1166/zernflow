@@ -18,7 +18,12 @@ const DAY_MS = 24 * 3600_000;
 /** Someone who left a number longer ago than this is no longer chased in the report. */
 const CHASE_DAYS = 14;
 
-/** Tags of people who are not travellers asking about a trip. */
+/**
+ * Only people tagged as travellers count. Someone not tagged yet, or whom the tags can't place, is left out until they
+ * are: a creator on the calling sheet costs the team a call, a traveller only shows up a few minutes later.
+ */
+const LEAD = "Traveller";
+/** These win even next to the Traveller tag. */
 const NOT_A_LEAD = new Set(["Creator", "Trip captain", "Agency", "Selling to us", "We messaged first"]);
 const SAID_NO = new Set(["Not interested", "Opted out"]);
 
@@ -49,7 +54,6 @@ export interface ChatRow {
     display_name: string | null;
     contact_channels: { platform_sender_id: string; platform_username: string | null }[];
     contact_tags: { tags: { name: string } | null }[];
-    contact_tagging?: { tagged_at: string | null } | null;
   } | null;
 }
 
@@ -63,7 +67,7 @@ export function peopleOf(rows: ChatRow[]): Person[] {
     const account = r.contacts?.contact_channels[0];
     if (!account) continue;
     const tags = (r.contacts?.contact_tags ?? []).map((t) => t.tags?.name ?? "");
-    if (tags.some((t) => NOT_A_LEAD.has(t))) continue;
+    if (!tags.includes(LEAD) || tags.some((t) => NOT_A_LEAD.has(t))) continue;
     const key = `${r.platform}:${account.platform_sender_id}`;
     if (out.has(key)) continue;
     out.set(key, {
@@ -88,7 +92,7 @@ export async function fetchChats(db: Db, workspaceId: string, since: string, mor
     const { data, error } = await db
       .from("conversations")
       .select(
-        "id, platform, created_at, ad_id, shared_phone, contacts(display_name, contact_channels(platform_sender_id, platform_username), contact_tags(tags(name)), contact_tagging(tagged_at))" + more
+        "id, platform, created_at, ad_id, shared_phone, contacts(display_name, contact_channels(platform_sender_id, platform_username), contact_tags(tags(name)))" + more
       )
       .eq("workspace_id", workspaceId)
       .gte("created_at", since)

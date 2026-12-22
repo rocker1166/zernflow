@@ -28,7 +28,7 @@ const chat = (over: Partial<ChatRow> & { sender?: string; user?: string | null; 
     contacts: {
       display_name: name ?? "Someone",
       contact_channels: sender === undefined ? [] : [{ platform_sender_id: sender, platform_username: user ?? null }],
-      contact_tags: (tags ?? []).map((t) => ({ tags: { name: t } })),
+      contact_tags: ["Traveller", ...(tags ?? [])].map((t) => ({ tags: { name: t } })),
     },
     ...rest,
   };
@@ -66,6 +66,12 @@ describe("people who wrote", () => {
     ]);
     expect(people.map((p) => p.conversationId)).toEqual(["a", "d"]);
     expect(people[1].phone).toBe("9800000004");
+  });
+
+  it("leaves out people not tagged as travellers yet", () => {
+    const c = chat({ sender: "1", user: "like_my_reel" });
+    c.contacts!.contact_tags = [{ tags: { name: "Needs reply" } }];
+    expect(peopleOf([c])).toEqual([]);
   });
 
   it("uses the India date, not the UTC one", () => {

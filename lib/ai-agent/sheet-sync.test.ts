@@ -15,7 +15,7 @@ const calls = callsOf(
   NOW
 );
 
-const chat = (id: string, o: { platform?: string; user?: string; phone?: string; at?: string; tags?: string[]; tagged?: boolean; added?: boolean; name?: string; ad?: [string, string | null] } = {}): ChatRow => ({
+const chat = (id: string, o: { platform?: string; user?: string; phone?: string; at?: string; tags?: string[]; added?: boolean; name?: string; ad?: [string, string | null] } = {}): ChatRow => ({
   id,
   platform: o.platform ?? "instagram",
   created_at: o.at ?? "2026-12-22T06:00:00Z",
@@ -26,8 +26,7 @@ const chat = (id: string, o: { platform?: string; user?: string; phone?: string;
   contacts: {
     display_name: o.name ?? id,
     contact_channels: [{ platform_sender_id: o.platform === "whatsapp" ? `91${o.phone}` : id, platform_username: o.user ?? null }],
-    contact_tags: (o.tags ?? []).map((t) => ({ tags: { name: t } })),
-    contact_tagging: { tagged_at: o.tagged === false ? null : "2026-12-22T06:01:00Z" },
+    contact_tags: (o.tags ?? ["Traveller"]).map((t) => ({ tags: { name: t } })),
   },
 });
 
@@ -38,15 +37,15 @@ describe("what goes on the calling sheet", () => {
         chat("new", { user: "new_one" }),
         chat("asha", { user: "Asha" }),
         chat("deleted", { user: "gone", added: true }),
-        chat("creator", { user: "creator", tags: ["Creator"] }),
+        chat("creator", { user: "creator", tags: ["Traveller", "Creator"] }),
         chat("old", { user: "old", at: "2026-12-12T06:00:00Z" }),
-        chat("untagged", { user: "just_wrote", at: "2026-12-22T09:58:00Z", tagged: false }),
-        chat("late", { user: "never_tagged", at: "2026-12-22T09:40:00Z", tagged: false }),
+        chat("untagged", { user: "just_wrote", tags: [] }),
+        chat("unsure", { user: "like_my_reel", tags: ["Needs reply", "They messaged first"] }),
       ],
       calls,
       NOW
     );
-    expect(plan.add.map((p) => p.conversationId)).toEqual(["new", "late"]);
+    expect(plan.add.map((p) => p.conversationId)).toEqual(["new"]);
     expect(plan.fill.map((f) => f.id)).toEqual(["asha"]);
   });
 
