@@ -1,16 +1,17 @@
 /**
  * Kaafila calling sheet. Lives inside the Google Sheet (Extensions > Apps Script) and can reach only that sheet.
  *
- * ZernFlow posts here to read the sheet and to add new people (doPost). It also keeps Status right while the team
- * types (onEdit). It never changes Response, Call Date, Call Time, Probability or Next Step.
+ * Every 5 minutes it sends the rows to ZernFlow and adds the new people ZernFlow sends back (collect). It also keeps
+ * Status right while the team types (onEdit). It never changes Response, Call Date, Call Time, Probability or Next Step.
  *
- * Source of truth: integrations/call-sheet.gs in ZernFlow. KEY_HASH is the SHA-256 of ZernFlow's CALL_SHEET_KEY, so
- * the key itself is not in here. Deploy: Deploy > Manage deployments > edit > New version (keeps the same address).
+ * Source of truth: integrations/call-sheet.gs in ZernFlow. KEY is ZernFlow's CALL_SHEET_KEY; it opens nothing else.
+ * After changing this: paste it here and save. Run "setup" once in a new sheet.
  *
  * @OnlyCurrentDoc
  */
 
-var KEY_HASH = '__KEY_HASH__';
+var KEY = '__KEY__';
+var ZERNFLOW = 'https://zernflow.updesk.in/api/call-sheet';
 var TAB = 'Kashmir enquiries';
 var TODO = 'To do today';
 var DAYS = 'Day by day';
@@ -27,37 +28,44 @@ var STATUSES = [
   ['Not a lead', '#e0e0e0'],
 ];
 
-/* ---------------------------------------------------------------- called by ZernFlow */
+/* ---------------------------------------------------------------- every 5 minutes */
 
-function doPost(e) {
-  var out;
+function collect() {
   var lock = LockService.getScriptLock();
+  // The last run is still busy: the next one is 5 minutes away.
+  if (!lock.tryLock(1000)) return;
   try {
-    var ask = JSON.parse(e.postData.contents);
-    if (hash_(String(ask.key || '')) !== KEY_HASH) return json_({ ok: false, error: 'wrong key' });
-    lock.waitLock(20000);
-    if (ask.op === 'read') out = { rows: read_() };
-    else if (ask.op === 'apply') out = apply_(ask.add || [], ask.fill || []);
-    else if (ask.op === 'upgrade') out = upgrade_();
-    else throw new Error('unknown op');
+    var work = ask_({ rows: read_() });
+    var did = apply_(work.add, work.fill);
     SpreadsheetApp.flush();
-    out.ok = true;
-  } catch (err) {
-    out = { ok: false, error: String((err && err.message) || err) };
+    // Only after the rows are in: if this fails, the people are found on the sheet next time.
+    if (work.mark.length) ask_({ done: work.mark });
+    Logger.log('Added ' + did.added + ', filled ' + did.filled);
   } finally {
     lock.releaseLock();
   }
-  return json_(out);
 }
 
-function json_(o) {
-  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+function ask_(body) {
+  body.key = KEY;
+  var res = UrlFetchApp.fetch(ZERNFLOW, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(body),
+    muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) throw new Error('ZernFlow: ' + res.getResponseCode() + ' ' + res.getContentText().slice(0, 200));
+  return JSON.parse(res.getContentText());
 }
 
-function hash_(s) {
-  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)
-    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); })
-    .join('');
+/** Run by hand, once: adds the new columns and the two views, and starts the 5-minute timer. Safe to run again. */
+function setup() {
+  var did = upgrade_();
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'collect') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('collect').timeBased().everyMinutes(5).create();
+  Logger.log(JSON.stringify(did));
 }
 
 /* ---------------------------------------------------------------- the main tab */
@@ -139,12 +147,14 @@ function apply_(add, fill) {
   var added = 0;
   var filled = 0;
   var statusCol = find_(s, 'Status');
+  var cols = {};
 
   fill.forEach(function (f) {
     var row = by.user[String(f.username || '').toLowerCase()] || by.phone[ten_(f.phone || '')];
     if (!row) return;
     Object.keys(f.values).forEach(function (name) {
-      var col = find_(s, name);
+      if (!(name in cols)) cols[name] = find_(s, name);
+      var col = cols[name];
       if (!col || !f.values[name]) return;
       if (s.getRange(row, col).getDisplayValue().trim()) return;
       put_(s, row, col, name, f.values[name]);
@@ -153,8 +163,7 @@ function apply_(add, fill) {
     });
   });
 
-  var cols = {};
-  add.slice(0, 25).forEach(function (person) {
+  add.forEach(function (person) {
     var u = user_(person['Instagram link'] || '');
     var p = ten_(person['Number given'] || '');
     if ((u && by.user[u]) || (p && by.phone[p])) return;
@@ -402,9 +411,4 @@ function days_(s) {
   v.getRange('D4:D400').setNumberFormat('0%');
   for (var i = 1; i <= 9; i++) v.setColumnWidth(i, 105);
   v.setFrozenRows(3);
-}
-
-/** Run once by hand after pasting: Google asks for permission to this sheet, and nothing on it changes. */
-function allow() {
-  Logger.log(tab_().getName() + ': ' + (lastRow_(tab_()) - 1) + ' people');
 }

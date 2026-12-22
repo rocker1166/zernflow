@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { callsOf } from "./call-sheet";
+import { describe, expect, it, vi } from "vitest";
+import { callsOf, isSheetKey, keepRows, readSheet } from "./call-sheet";
 import type { ChatRow } from "./funnel";
 import { planSheet, sheetRow } from "./sheet-sync";
 
@@ -47,7 +47,7 @@ describe("what goes on the calling sheet", () => {
       NOW
     );
     expect(plan.add.map((p) => p.conversationId)).toEqual(["new", "late"]);
-    expect(plan.found).toEqual(["asha"]);
+    expect(plan.fill.map((f) => f.id)).toEqual(["asha"]);
   });
 
   it("fills an empty number for the same Instagram name, and leaves anything typed there alone", () => {
@@ -60,7 +60,7 @@ describe("what goes on the calling sheet", () => {
       calls,
       NOW
     );
-    expect(plan.fill).toEqual([{ username: "asha", phone: "", values: { "Number given": "9800000001" } }]);
+    expect(plan.fill).toEqual([{ id: "", username: "asha", phone: "", values: { "Number given": "9800000001" } }]);
     expect(plan.add).toEqual([]);
   });
 
@@ -90,5 +90,23 @@ describe("what goes on the calling sheet", () => {
       "Came from": "Instagram, no ad seen",
       "ZernFlow chat": "https://zernflow.updesk.in/dashboard/inbox?c=new",
     });
+  });
+});
+
+describe("the script's key and rows", () => {
+  it("accepts only the exact key, and nothing while no key is set", () => {
+    vi.stubEnv("CALL_SHEET_KEY", "k".repeat(64));
+    expect([isSheetKey("k".repeat(64)), isSheetKey("k"), isSheetKey(undefined)]).toEqual([true, false, false]);
+    vi.stubEnv("CALL_SHEET_KEY", "");
+    expect(isSheetKey("")).toBe(false);
+    vi.unstubAllEnvs();
+  });
+
+  it("gives the report the rows the script sent, but never stale ones", async () => {
+    vi.stubEnv("CALL_SHEET_CSV_URL", "");
+    keepRows([HEAD], NOW);
+    expect(await readSheet(NOW + 5 * 60_000)).toEqual([HEAD]);
+    await expect(readSheet(NOW + 60 * 60_000)).rejects.toThrow(/has not called/);
+    vi.unstubAllEnvs();
   });
 });

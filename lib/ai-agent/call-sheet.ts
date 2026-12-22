@@ -1,10 +1,12 @@
 /**
- * The team's calling sheet (Google Sheets): reading it, and adding people to it.
+ * The team's calling sheet (Google Sheets).
  *
- * Both go through a small script that lives inside the sheet (integrations/call-sheet.gs) and can reach only that
- * sheet: CALL_SHEET_URL is its address, CALL_SHEET_KEY the key it asks for. Without them, reading alone still works
- * from the shared link (CALL_SHEET_CSV_URL).
+ * A small script inside the sheet (integrations/call-sheet.gs) calls us every few minutes with all its rows and takes
+ * back what to add (app/api/call-sheet). So the sheet needs no public address and we hold no Google login. The rows it
+ * sent last are what the daily report reads; until it has called, the shared link does (CALL_SHEET_CSV_URL).
  */
+
+import { timingSafeEqual } from "node:crypto";
 
 const DAY_MS = 24 * 3600_000;
 const IST_MS = 5.5 * 3600_000;
@@ -127,62 +129,47 @@ export function callsOf(rows: string[][], now: number): CallRow[] {
     .filter((r) => r.name || r.phone || r.username);
 }
 
+/** Rows older than this mean the script stopped; the report must not pass them off as today's calls. */
+const FRESH_MS = 30 * 60_000;
+
+// On globalThis: each route is its own bundle, and the report runs in another one than the script calls.
+const kept = globalThis as typeof globalThis & { __callSheet?: { rows: string[][]; at: number } };
+
+export function keepRows(rows: string[][], at = Date.now()): void {
+  kept.__callSheet = { rows, at };
+}
+
 /** Every row as shown on screen, the header first. */
-export async function readSheet(): Promise<string[][]> {
-  if (sheetWritable()) {
-    return (await script<{ rows: string[][] }>({ op: "read" })).rows;
-  }
+export async function readSheet(now = Date.now()): Promise<string[][]> {
+  const last = kept.__callSheet;
+  if (last && now - last.at < FRESH_MS) return last.rows;
   const url = process.env.CALL_SHEET_CSV_URL;
-  if (!url) throw new Error("no calling sheet is set");
+  if (!url) throw new Error("the script in the sheet has not called for 30 minutes");
   const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   // A sheet that is no longer shared answers 200 with Google's sign-in page.
-  if (!/text\/csv/i.test(res.headers.get("content-type") ?? "")) throw new Error("the sheet is not shared by link any more");
+  if (!/text\/csv/i.test(res.headers.get("content-type") ?? "")) throw new Error("the script in the sheet has not called for 30 minutes");
   return parseCsv(await res.text());
 }
 
 export function sheetReadable(): boolean {
-  return !!process.env.CALL_SHEET_CSV_URL || sheetWritable();
+  return !!process.env.CALL_SHEET_CSV_URL || !!process.env.CALL_SHEET_KEY;
 }
 
-/* ---------------------------------------------------------------- the script in the sheet */
-
-export function sheetWritable(): boolean {
-  return !!process.env.CALL_SHEET_URL && !!process.env.CALL_SHEET_KEY;
-}
-
-async function script<T>(ask: object): Promise<T> {
-  const res = await fetch(process.env.CALL_SHEET_URL!, {
-    method: "POST",
-    // The key goes in the body: Apps Script does not pass headers on, and an address ends up in logs.
-    body: JSON.stringify({ ...ask, key: process.env.CALL_SHEET_KEY }),
-    signal: AbortSignal.timeout(60_000),
-  });
-  const text = await res.text();
-  let body: T & { ok?: boolean; error?: string };
-  try {
-    body = JSON.parse(text);
-  } catch {
-    // Google answers with a web page when the script is off, or its owner lost access to the sheet.
-    throw new Error(`the script in the sheet did not answer (HTTP ${res.status})`);
-  }
-  if (!body.ok) throw new Error(body.error || "the script in the sheet failed");
-  return body;
+/** Whether a caller holds the sheet's key. */
+export function isSheetKey(given: unknown): boolean {
+  const want = Buffer.from(process.env.CALL_SHEET_KEY ?? "");
+  const got = Buffer.from(typeof given === "string" ? given : "");
+  return want.length >= 32 && want.length === got.length && timingSafeEqual(want, got);
 }
 
 /** Values by column name. Columns the sheet does not have are skipped by the script. */
 export type SheetValues = Record<string, string>;
 
 export interface SheetFill {
+  /** The chat to mark once this is in the sheet; "" when it is marked already. */
+  id: string;
   username: string;
   phone: string;
   values: SheetValues;
-}
-
-/**
- * Adds people under the last row and fills cells that are still empty. The script looks everybody up again first, so
- * a person the team added a moment ago is not added twice, and a cell with something in it is never changed.
- */
-export async function applyToSheet(add: SheetValues[], fill: SheetFill[]): Promise<{ added: number; filled: number }> {
-  return add.length || fill.length ? script({ op: "apply", add, fill }) : { added: 0, filled: 0 };
 }

@@ -10,7 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
 import { createZernioClient } from "@/lib/zernio-client";
 import { adNames } from "@/lib/ad-source";
-import { applyToSheet, callsOf, readSheet, sheetWritable, type CallRow, type SheetFill, type SheetValues } from "./call-sheet";
+import { callsOf, type CallRow, type SheetFill, type SheetValues } from "./call-sheet";
 import { toChat } from "./chat";
 import { fetchChats, peopleOf, rowOf, type ChatRow, type Person } from "./funnel";
 import { chatLink } from "./slack";
@@ -26,13 +26,13 @@ const FILL_DAYS = 14;
 const TAG_WAIT_MS = 10 * 60_000;
 /** Each new person costs one Zernio read (60 a minute, shared with the live replies). The rest go next time. */
 const ADD_PER_RUN = 10;
-const FILL_PER_CALL = 20;
-const EVERY_MS = 2 * 60_000;
+/** The first run fills every row the team typed before this existed, and the script writes slowly. */
+const FILL_PER_RUN = 40;
 
 export interface SheetPlan {
   add: Person[];
   fill: SheetFill[];
-  /** Chats of people already on the sheet, to be marked. */
+  /** Chats of people already on the sheet with nothing to fill, to be marked. */
   found: string[];
 }
 
@@ -55,9 +55,8 @@ export function planSheet(chats: ChatRow[], calls: CallRow[], now: number): Shee
       if (sure && !chat.sheet_added_at) Object.assign(values, origin(chat, ads));
       if (Object.keys(values).length && !filled.has(row.row)) {
         filled.add(row.row);
-        plan.fill.push({ username: row.username, phone: row.phone, values });
-      }
-      if (!chat.sheet_added_at) plan.found.push(chat.id);
+        plan.fill.push({ id: chat.sheet_added_at ? "" : chat.id, username: row.username, phone: row.phone, values });
+      } else if (!chat.sheet_added_at) plan.found.push(chat.id);
       continue;
     }
     if (chat.sheet_added_at || now - Date.parse(chat.created_at) > ADD_DAYS * DAY_MS) continue;
@@ -100,65 +99,55 @@ async function firstQuestion(zernioKey: string, chat: ChatRow): Promise<string> 
   }
 }
 
-export interface SheetSyncResult {
-  added: SheetValues[];
-  filled: SheetFill[];
-  waiting: number;
+export interface SheetWork {
+  add: SheetValues[];
+  fill: SheetFill[];
+  /** Chats to mark once the script has written all this. */
+  mark: string[];
 }
 
-/** `write: false` returns what it would do and changes nothing. */
-export async function syncSheet(db: Db, workspaceId: string, opts: { write: boolean; now?: number }): Promise<SheetSyncResult> {
+/** What the script should write now, given the rows it sent. Changes nothing. `marks: false` is for a database without the column. */
+export async function sheetWork(db: Db, workspaceId: string, rows: string[][], opts: { now?: number; marks?: boolean } = {}): Promise<SheetWork> {
   const now = opts.now ?? Date.now();
-  const [rows, chats, { data: ws }] = await Promise.all([
-    readSheet(),
+  const calls = callsOf(rows, now);
+  // An emptied sheet would otherwise get everybody again.
+  if (!calls.length) throw new Error("the calling sheet has no rows; nothing was added");
+  const [chats, { data: ws }] = await Promise.all([
     fetchChats(
       db,
       workspaceId,
       new Date(now - FILL_DAYS * DAY_MS).toISOString(),
-      `, late_conversation_id, ad_title, channels(late_account_id)${opts.write ? ", sheet_added_at" : ""}`
+      `, late_conversation_id, ad_title, channels(late_account_id)${opts.marks === false ? "" : ", sheet_added_at"}`
     ),
     db.from("workspaces").select("late_api_key_encrypted").eq("id", workspaceId).single(),
   ]);
-  const calls = callsOf(rows, now);
-  // An emptied or filtered-away sheet would otherwise get everybody again.
-  if (!calls.length) throw new Error("the calling sheet has no rows; nothing was added");
   const plan = planSheet(chats, calls, now);
-  const add = plan.add.slice(0, ADD_PER_RUN);
+  const people = plan.add.slice(0, ADD_PER_RUN);
+  const fill = plan.fill.slice(0, FILL_PER_RUN);
   const byId = new Map(chats.map((c) => [c.id, c]));
   const ads = adNames(chats.map((c) => ({ ad_id: c.ad_id, ad_title: c.ad_title ?? null })));
-  const added: SheetValues[] = [];
-  for (const p of add) {
+  const add: SheetValues[] = [];
+  for (const p of people) {
     const chat = byId.get(p.conversationId)!;
     const question = ws?.late_api_key_encrypted ? await firstQuestion(ws.late_api_key_encrypted, chat) : "";
-    added.push(sheetRow(p, chat, ads, question));
+    add.push(sheetRow(p, chat, ads, question));
   }
-  if (opts.write) {
-    // In small lots: the first run fills every row the team typed before this existed, and the script is slow.
-    for (let i = 0; i < plan.fill.length; i += FILL_PER_CALL) await applyToSheet([], plan.fill.slice(i, i + FILL_PER_CALL));
-    await applyToSheet(added, []);
-    const ids = [...plan.found, ...add.map((p) => p.conversationId)];
-    if (ids.length) {
-      const { error } = await db.from("conversations").update({ sheet_added_at: new Date(now).toISOString() }).in("id", ids);
-      // Not fatal: next time they are found on the sheet and marked then.
-      if (error) console.error("Calling sheet, marking:", error.message);
-    }
-  }
-  return { added, filled: plan.fill, waiting: plan.add.length - add.length };
+  return { add, fill, mark: [...plan.found, ...fill.map((f) => f.id).filter(Boolean), ...people.map((p) => p.conversationId)] };
 }
 
-let lastRun = 0;
-let running = false;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** Called by the minute cron; does its work at most every two minutes and never twice at once. */
-export async function runSheetSync(db: Db, workspaceIds: string[]): Promise<void> {
-  if (!sheetWritable() || !workspaceIds[0] || running || Date.now() - lastRun < EVERY_MS) return;
-  running = true;
-  lastRun = Date.now();
-  try {
-    await syncSheet(db, workspaceIds[0], { write: true });
-  } catch (e) {
-    console.error("Calling sheet:", e instanceof Error ? e.message : e);
-  } finally {
-    running = false;
+/** The script wrote them: from now on a deleted row stays deleted. */
+export async function markOnSheet(db: Db, workspaceId: string, ids: unknown[]): Promise<number> {
+  const good = ids.filter((i): i is string => typeof i === "string" && UUID.test(i));
+  // In lots: the ids travel in the address of the request.
+  for (let i = 0; i < good.length; i += 100) {
+    const { error } = await db
+      .from("conversations")
+      .update({ sheet_added_at: new Date().toISOString() })
+      .eq("workspace_id", workspaceId)
+      .in("id", good.slice(i, i + 100));
+    if (error) throw new Error(error.message);
   }
+  return good.length;
 }
