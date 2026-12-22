@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { PlatformIcon } from "@/components/platform-icon";
 import { ContactAvatar } from "@/components/inbox/contact-avatar";
 import { FacetMenu } from "@/components/contacts/facet-menu";
+import { DateMenu, type DateChoice } from "@/components/inbox/date-menu";
 import { adNames } from "@/lib/ad-source";
 import { ANY_AD, chatPhone, compareChats, matchesInbox, wearsTag, type InboxFilter } from "@/lib/inbox-filter";
 import { whatsappNumber } from "@/lib/profile-link";
@@ -68,6 +69,7 @@ export function ConversationList({
   const [withPhone, setWithPhone] = useState(false);
   const [unread, setUnread] = useState(false);
   const [adIds, setAdIds] = useState<string[]>([]);
+  const [date, setDate] = useState<DateChoice | null>(null);
   const [more, setMore] = useState(false);
   const [statusFilter, setStatusFilter] = useState<ConversationStatus | "all">("open");
   // Relative timestamps depend on the client's clock/locale, which differ from the
@@ -136,6 +138,7 @@ export function ConversationList({
     tagGroups: groups.map((g) => ({ key: g.key, ids: g.tags.filter((t) => tagIds.includes(t.id)).map((t) => t.id) })),
     status: statusFilter,
     search,
+    date: date?.range,
   };
   const filtered = conversations.filter((c) => matchesInbox(c, filter)).sort(compareChats);
   const phoneCount = conversations.filter((c) => matchesInbox(c, filter, "phone") && chatPhone(c)).length;
@@ -144,13 +147,14 @@ export function ConversationList({
   const byAd = conversations.filter((c) => c.ad_id && matchesInbox(c, filter, "ad"));
   const ads = adNames(conversations);
 
-  const filtersOn = withPhone || unread || adIds.length > 0 || accountIds.length > 0 || tagIds.length > 0;
+  const filtersOn = withPhone || unread || adIds.length > 0 || accountIds.length > 0 || tagIds.length > 0 || date !== null;
   function clearFilters() {
     setWithPhone(false);
     setUnread(false);
     setAdIds([]);
     setAccountIds([]);
     setTagIds([]);
+    setDate(null);
   }
 
   async function togglePin(chat: Conversation) {
@@ -232,6 +236,11 @@ export function ConversationList({
       <div className="flex flex-wrap gap-1.5 px-3 pb-2">
         <FilterToggle on={withPhone} onToggle={() => setWithPhone(!withPhone)} icon={Phone} label="Shared number" count={phoneCount} />
         <FilterToggle on={unread} onToggle={() => setUnread(!unread)} icon={Mail} label="Unread" count={unreadCount} />
+        <DateMenu
+          value={date}
+          onChange={setDate}
+          count={(range) => conversations.filter((c) => matchesInbox(c, { ...filter, date: range })).length}
+        />
         {ads.size > 0 && (
           <FacetMenu
             label="Meta ad"

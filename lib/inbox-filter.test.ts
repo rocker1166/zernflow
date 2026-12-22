@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANY_AD, chatPhone, compareChats, matchesInbox, type FilterableChat, type InboxFilter } from "./inbox-filter";
+import { ANY_AD, chatPhone, compareChats, dayRange, matchesInbox, presetRange, type FilterableChat, type InboxFilter } from "./inbox-filter";
 
 const chat = (over: Partial<FilterableChat> & { tags?: string[]; sender?: string } = {}): FilterableChat => ({
   id: "c",
@@ -71,5 +71,40 @@ describe("ads, unread and pins", () => {
   });
   it("pinned chats come first, then the newest", () => {
     expect([a, b, c].sort(compareChats).map((x) => x.id)).toEqual(["c", "b", "a"]);
+  });
+});
+
+describe("date filter", () => {
+  const now = Date.parse("2026-12-22T10:00:00Z");
+  const at = (iso: string) => chat({ last_message_at: iso });
+
+  it("last 24 hours, 7 and 30 days count back from now", () => {
+    const day = presetRange("24h", now);
+    expect(matchesInbox(at("2026-12-21T11:00:00Z"), { ...none, date: day })).toBe(true);
+    expect(matchesInbox(at("2026-12-21T09:00:00Z"), { ...none, date: day })).toBe(false);
+    expect(matchesInbox(at("2026-12-16T11:00:00Z"), { ...none, date: presetRange("7d", now) })).toBe(true);
+    expect(matchesInbox(at("2026-11-21T11:00:00Z"), { ...none, date: presetRange("30d", now) })).toBe(false);
+  });
+
+  it("today starts at local midnight", () => {
+    const { from } = presetRange("today", now);
+    const d = new Date(from!);
+    expect([d.getHours(), d.getMinutes(), d.getDate()]).toEqual([0, 0, new Date(now).getDate()]);
+  });
+
+  it("picked days are whole days, either end may be open", () => {
+    const r = dayRange("2026-12-20", "2026-12-20");
+    expect(r.to! - r.from!).toBe(24 * 60 * 60 * 1000);
+    expect(dayRange("", "2026-12-20").from).toBeNull();
+    expect(dayRange("2026-12-20", "").to).toBeNull();
+    const noon = new Date("2026-12-20T12:00:00").toISOString();
+    expect(matchesInbox(at(noon), { ...none, date: r })).toBe(true);
+    expect(matchesInbox(at(new Date("2026-12-21T00:30:00").toISOString()), { ...none, date: r })).toBe(false);
+  });
+
+  it("uses when the chat started when it has no message time, and its own count ignores itself", () => {
+    const old = chat({ last_message_at: null, created_at: "2026-12-01T10:00:00Z" });
+    expect(matchesInbox(old, { ...none, date: presetRange("24h", now) })).toBe(false);
+    expect(matchesInbox(old, { ...none, date: presetRange("24h", now) }, "date")).toBe(true);
   });
 });

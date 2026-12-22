@@ -34,7 +34,45 @@ export interface InboxFilter {
   tagGroups: { key: string; ids: string[] }[];
   status: ConversationStatus | "all";
   search: string;
+  /** Last message inside [from, to) in epoch ms; null = no bound. Missing = any time. */
+  date?: DateRange;
 }
+
+export interface DateRange {
+  from: number | null;
+  to: number | null;
+}
+
+export type DatePreset = "24h" | "today" | "7d" | "30d";
+export const DATE_PRESETS: { value: DatePreset; label: string }[] = [
+  { value: "24h", label: "Last 24 hours" },
+  { value: "today", label: "Today" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
+];
+
+const HOUR = 60 * 60 * 1000;
+
+/** Pure: the range a preset means at `now`. "Today" starts at local midnight. */
+export function presetRange(preset: DatePreset, now: number): DateRange {
+  if (preset === "today") {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    return { from: d.getTime(), to: null };
+  }
+  const hours = { "24h": 24, "7d": 7 * 24, "30d": 30 * 24 }[preset];
+  return { from: now - hours * HOUR, to: null };
+}
+
+/** Pure: a range from two picked days ("2026-12-20"), both whole days, in local time. Empty = open end. */
+export function dayRange(fromDay: string, toDay: string): DateRange {
+  const start = (day: string) => (day ? new Date(`${day}T00:00:00`).getTime() : null);
+  const to = start(toDay);
+  return { from: start(fromDay), to: to === null ? null : to + 24 * HOUR };
+}
+
+/** The time a chat counts as active: its last message, else when it started. */
+export const chatTime = (c: FilterableChat) => Date.parse(c.last_message_at ?? c.created_at);
 
 export const ANY_AD = "any";
 
@@ -49,7 +87,7 @@ export function chatPhone(c: FilterableChat): string | null {
 export const wearsTag = (c: FilterableChat, id: string) => Boolean(c.contacts?.contact_tags?.some((t) => t.tag_id === id));
 
 /**
- * `except` leaves one filter out ("phone", "unread", "ad", "account" or a tag group's key). A filter's own counts are
+ * `except` leaves one filter out ("phone", "unread", "ad", "account", "date" or a tag group's key). A filter's own counts are
  * made that way, so each number is what the list will show after choosing it.
  */
 export function matchesInbox(c: FilterableChat, f: InboxFilter, except?: string): boolean {
@@ -59,6 +97,10 @@ export function matchesInbox(c: FilterableChat, f: InboxFilter, except?: string)
   if (f.accountIds.length && except !== "account" && !f.accountIds.includes(c.channel_id)) return false;
   for (const g of f.tagGroups) {
     if (g.ids.length && except !== g.key && !g.ids.some((id) => wearsTag(c, id))) return false;
+  }
+  if (f.date && except !== "date") {
+    const t = chatTime(c);
+    if ((f.date.from !== null && t < f.date.from) || (f.date.to !== null && t >= f.date.to)) return false;
   }
   if (f.status !== "all" && c.status !== f.status) return false;
   if (f.search) {
@@ -76,5 +118,5 @@ export function matchesInbox(c: FilterableChat, f: InboxFilter, except?: string)
 /** Pinned chats first, then the newest message. */
 export function compareChats(a: FilterableChat, b: FilterableChat): number {
   if (Boolean(a.pinned_at) !== Boolean(b.pinned_at)) return a.pinned_at ? -1 : 1;
-  return Date.parse(b.last_message_at ?? b.created_at) - Date.parse(a.last_message_at ?? a.created_at);
+  return chatTime(b) - chatTime(a);
 }
