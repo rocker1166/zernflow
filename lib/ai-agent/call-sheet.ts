@@ -1,12 +1,10 @@
 /**
  * The team's calling sheet (Google Sheets): reading it, and adding people to it.
  *
- * Reading works from the shared link alone (CALL_SHEET_CSV_URL). Writing needs a Google service account that the
- * sheet is shared with as Editor: CALL_SHEET_ID, CALL_SHEET_TAB and GOOGLE_SHEETS_SA (its JSON key, base64). With
- * those set, reading uses the account too, so the sheet no longer has to be open to anyone with the link.
+ * Both go through a small script that lives inside the sheet (integrations/call-sheet.gs) and can reach only that
+ * sheet: CALL_SHEET_URL is its address, CALL_SHEET_KEY the key it asks for. Without them, reading alone still works
+ * from the shared link (CALL_SHEET_CSV_URL).
  */
-
-import { createSign } from "node:crypto";
 
 const DAY_MS = 24 * 3600_000;
 const IST_MS = 5.5 * 3600_000;
@@ -38,6 +36,8 @@ export interface CallRow {
   /** 0 to 1 as the caller judged it; null when not judged yet. */
   probability: number | null;
   next: string;
+  /** The Status column; "" on a sheet without one. */
+  status: string;
 }
 
 /** Splits CSV text, with quoted cells that hold commas and line breaks. Pure. */
@@ -109,6 +109,7 @@ export function callsOf(rows: string[][], now: number): CallRow[] {
     days: columnOf(head, "Call Date"),
     probability: columnOf(head, "Probability"),
     next: columnOf(head, "Next Step"),
+    status: head.findIndex((h) => h.trim().toLowerCase() === "status"),
   };
   return body
     .map((r, i) => ({
@@ -121,6 +122,7 @@ export function callsOf(rows: string[][], now: number): CallRow[] {
       callDays: callDaysOf(r[c.days] ?? "", now),
       probability: probabilityOf(r[c.probability] ?? ""),
       next: (r[c.next] ?? "").trim(),
+      status: (c.status >= 0 ? (r[c.status] ?? "") : "").trim(),
     }))
     .filter((r) => r.name || r.phone || r.username);
 }
@@ -128,8 +130,7 @@ export function callsOf(rows: string[][], now: number): CallRow[] {
 /** Every row as shown on screen, the header first. */
 export async function readSheet(): Promise<string[][]> {
   if (sheetWritable()) {
-    const { values } = await sheets<{ values?: string[][] }>("GET", `/values/${range("A:Z")}`);
-    return values ?? [];
+    return (await script<{ rows: string[][] }>({ op: "read" })).rows;
   }
   const url = process.env.CALL_SHEET_CSV_URL;
   if (!url) throw new Error("no calling sheet is set");
@@ -144,75 +145,44 @@ export function sheetReadable(): boolean {
   return !!process.env.CALL_SHEET_CSV_URL || sheetWritable();
 }
 
-/* ---------------------------------------------------------------- writing */
+/* ---------------------------------------------------------------- the script in the sheet */
 
 export function sheetWritable(): boolean {
-  return !!process.env.CALL_SHEET_ID && !!process.env.GOOGLE_SHEETS_SA;
+  return !!process.env.CALL_SHEET_URL && !!process.env.CALL_SHEET_KEY;
 }
 
-const range = (cells: string) => encodeURIComponent(`'${(process.env.CALL_SHEET_TAB || "Kashmir enquiries").replace(/'/g, "''")}'!${cells}`);
-
-let token: { value: string; until: number } | null = null;
-
-async function accessToken(): Promise<string> {
-  if (token && token.until > Date.now()) return token.value;
-  const sa = JSON.parse(Buffer.from(process.env.GOOGLE_SHEETS_SA || "", "base64").toString("utf8")) as {
-    client_email: string;
-    private_key: string;
-  };
-  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  const now = Math.floor(Date.now() / 1000);
-  const claim = `${part({ alg: "RS256", typ: "JWT" })}.${part({
-    iss: sa.client_email,
-    scope: "https://www.googleapis.com/auth/spreadsheets",
-    aud: "https://oauth2.googleapis.com/token",
-    iat: now,
-    exp: now + 3600,
-  })}`;
-  const signed = `${claim}.${createSign("RSA-SHA256").update(claim).sign(sa.private_key, "base64url")}`;
-  const res = await fetch("https://oauth2.googleapis.com/token", {
+async function script<T>(ask: object): Promise<T> {
+  const res = await fetch(process.env.CALL_SHEET_URL!, {
     method: "POST",
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: signed }),
-    signal: AbortSignal.timeout(15_000),
+    // The key goes in the body: Apps Script does not pass headers on, and an address ends up in logs.
+    body: JSON.stringify({ ...ask, key: process.env.CALL_SHEET_KEY }),
+    signal: AbortSignal.timeout(60_000),
   });
-  const body = (await res.json().catch(() => ({}))) as { access_token?: string; error_description?: string };
-  if (!res.ok || !body.access_token) throw new Error(`Google sign-in: ${body.error_description ?? `HTTP ${res.status}`}`);
-  token = { value: body.access_token, until: Date.now() + 50 * 60_000 };
-  return token.value;
+  const text = await res.text();
+  let body: T & { ok?: boolean; error?: string };
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Google answers with a web page when the script is off, or its owner lost access to the sheet.
+    throw new Error(`the script in the sheet did not answer (HTTP ${res.status})`);
+  }
+  if (!body.ok) throw new Error(body.error || "the script in the sheet failed");
+  return body;
 }
 
-async function sheets<T>(method: "GET" | "POST" | "PUT", path: string, body?: object): Promise<T> {
-  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${process.env.CALL_SHEET_ID}${path}`, {
-    method,
-    headers: { authorization: `Bearer ${await accessToken()}`, "content-type": "application/json" },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-    signal: AbortSignal.timeout(20_000),
-  });
-  const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
-  if (!res.ok) throw new Error(`Google Sheets: ${json.error?.message ?? `HTTP ${res.status}`}`);
-  return json;
+/** Values by column name. Columns the sheet does not have are skipped by the script. */
+export type SheetValues = Record<string, string>;
+
+export interface SheetFill {
+  username: string;
+  phone: string;
+  values: SheetValues;
 }
 
 /**
- * Text as a cell. The leading ' makes Sheets keep it as plain text: names and messages come from strangers, and one
- * that starts with = would otherwise run as a formula in the team's sheet. Pure.
+ * Adds people under the last row and fills cells that are still empty. The script looks everybody up again first, so
+ * a person the team added a moment ago is not added twice, and a cell with something in it is never changed.
  */
-export function textCell(s: string): string {
-  const clean = s.replace(/\s+/g, " ").trim();
-  return clean ? `'${clean}` : "";
-}
-
-/** 0 -> "A", 26 -> "AA". Pure. */
-export function columnLetter(i: number): string {
-  return (i >= 26 ? columnLetter(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
-}
-
-/** Adds rows under the last one. Never changes a row that is there. */
-export async function appendRows(rows: string[][]): Promise<void> {
-  if (!rows.length) return;
-  await sheets("POST", `/values/${range("A:Z")}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, { values: rows });
-}
-
-export async function writeCell(column: number, row: number, value: string): Promise<void> {
-  await sheets("PUT", `/values/${range(`${columnLetter(column)}${row}`)}?valueInputOption=USER_ENTERED`, { values: [[value]] });
+export async function applyToSheet(add: SheetValues[], fill: SheetFill[]): Promise<{ added: number; filled: number }> {
+  return add.length || fill.length ? script({ op: "apply", add, fill }) : { added: 0, filled: 0 };
 }

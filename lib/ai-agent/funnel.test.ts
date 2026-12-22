@@ -137,9 +137,24 @@ describe("the Slack message", () => {
   it("says a source failed instead of showing zeros", () => {
     const text = renderFunnel(input({ calls: { ok: false, error: "HTTP 500" }, ads: { ok: true, value: null } }));
     expect(text).toContain("calling sheet could not be read: HTTP 500");
-    expect(text).toContain("Meta Ads is not connected");
     expect(text).not.toContain("People called");
     expect(text).not.toContain("Ad spend (before tax)");
+  });
+
+  it("follows the status the caller picked", () => {
+    const rows = [
+      ["Name", "Instagram link", "Number given", "Status", "Response", "Call Date", "Probability", "Next Step"],
+      ["Gita", "", "9800000011", "Not a lead", "", "", "", ""],
+      ["Hari", "", "9800000012", "To call", "", "", "", ""],
+      ["Indu", "", "9800000013", "Booked", "Paid", "22nd Dec", "", ""],
+      ["Jaya", "", "9800000014", "No answer", "Rang out", "22nd Dec", "", ""],
+      ["Kunal", "", "9800000015", "Booked", "Paid", "20th Dec", "50%", ""],
+    ];
+    const text = renderFunnel(input({ calls: { ok: true, value: callsOf(rows, NOW) } }));
+    expect(text).toContain("*Indu* (booked)");
+    expect(text).toContain("*Jaya* (no answer)");
+    expect(text).toContain("Hari 9800000012");
+    expect(text).not.toMatch(/Gita|Kunal/);
   });
 
   it("warns when the ads stopped spending", () => {

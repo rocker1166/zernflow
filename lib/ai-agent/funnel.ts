@@ -43,6 +43,7 @@ export interface ChatRow {
   sheet_added_at?: string | null;
   channels?: { late_account_id: string } | null;
   ad_id: string | null;
+  ad_title?: string | null;
   shared_phone: string | null;
   contacts: {
     display_name: string | null;
@@ -125,7 +126,7 @@ async function zernio<T>(key: string, path: string): Promise<T> {
   return body;
 }
 
-/** Null when no ad account is connected in Zernio. */
+/** Null when no ad account is connected in Zernio (Suman's call, 22 Dec 2026: skip it, the free plan has no room). */
 async function fetchAds(db: Db, workspaceId: string, fromDay: string, toDay: string): Promise<AdDay[] | null> {
   const { data: ws } = await db.from("workspaces").select("late_api_key_encrypted").eq("id", workspaceId).single();
   if (!ws?.late_api_key_encrypted) throw new Error("no Zernio key");
@@ -173,7 +174,18 @@ export interface FunnelInput {
 }
 
 type Verdict = "interested" | "no" | "open";
-const verdict = (c: CallRow): Verdict => (c.probability === null ? "open" : c.probability > 0 ? "interested" : "no");
+/** What the caller picked under Status wins; an older row has only the probability. */
+const verdict = (c: CallRow): Verdict =>
+  /^(not interested|not a lead)$/i.test(c.status)
+    ? "no"
+    : /^(interested|booked)$/i.test(c.status)
+      ? "interested"
+      : c.probability === null
+        ? "open"
+        : c.probability > 0
+          ? "interested"
+          : "no";
+const booked = (c: CallRow) => /^booked$/i.test(c.status);
 
 export interface ToCall {
   name: string;
@@ -202,13 +214,13 @@ export function notCalled(people: Person[], calls: CallRow[], now: number): ToCa
   for (const p of people) {
     if (!p.phone || p.saidNo || p.day < oldest || listed.has(p.phone)) continue;
     const row = rowOf(p, calls);
-    if (row && (row.callDays.length || verdict(row) === "no")) continue;
+    if (row && (row.callDays.length || verdict(row) === "no" || booked(row))) continue;
     listed.add(p.phone);
     out.push({ name: p.name, phone: p.phone, day: p.day, gap: !row ? "not on the sheet" : row.phone ? "" : "number not on the sheet", conversationId: p.conversationId });
   }
   const known = new Set(people.map((p) => p.phone));
   for (const c of calls) {
-    if (!c.phone || c.callDays.length || listed.has(c.phone) || known.has(c.phone)) continue;
+    if (!c.phone || c.callDays.length || verdict(c) === "no" || booked(c) || listed.has(c.phone) || known.has(c.phone)) continue;
     listed.add(c.phone);
     out.push({ name: c.name, phone: c.phone, day: null, gap: "", conversationId: null });
   }
@@ -238,8 +250,7 @@ export function renderFunnel(input: FunnelInput): string {
   const problems: string[] = [];
 
   if (!ads.ok) problems.push(`Ad spend could not be read: ${ads.error}`);
-  else if (!ads.value) problems.push("Ad spend is missing: Meta Ads is not connected in Zernio.");
-  else {
+  else if (ads.value) {
     const rows = ads.value;
     const since = (from: string) => rows.filter((r) => r.day >= from && r.day <= today);
     const spend = (from: string) => since(from).reduce((n, r) => n + r.spend, 0);
@@ -290,7 +301,7 @@ export function renderFunnel(input: FunnelInput): string {
     if (!todays.length) L.push("No calls marked on the sheet today.");
     L.push(
       ...list(todays, (c) => {
-        const mark = c.probability === null ? "undecided" : c.probability === 0 ? "said no" : `${Math.round(c.probability * 100)}% likely`;
+        const mark = booked(c) ? "booked" : verdict(c) === "no" ? "said no" : c.probability === null ? c.status.toLowerCase() || "undecided" : `${Math.round(c.probability * 100)}% likely`;
         return `• *${esc(c.name)}* (${mark}): ${esc(cut(lastNote(c.response) || "no note", 170))}`;
       })
     );
@@ -307,7 +318,7 @@ export function renderFunnel(input: FunnelInput): string {
       }
     }
     const missed = calls.value
-      .filter((c) => c.callDays.length && verdict(c) !== "no" && !c.callDays.includes(today))
+      .filter((c) => c.callDays.length && verdict(c) !== "no" && !booked(c) && !c.callDays.includes(today))
       .sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0));
     if (missed.length) {
       L.push("", `:hourglass_flowing_sand: *Still open, not called today (${missed.length})*`);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callsOf, columnLetter, textCell } from "./call-sheet";
+import { callsOf } from "./call-sheet";
 import type { ChatRow } from "./funnel";
 import { planSheet, sheetRow } from "./sheet-sync";
 
@@ -15,11 +15,12 @@ const calls = callsOf(
   NOW
 );
 
-const chat = (id: string, o: { platform?: string; user?: string; phone?: string; at?: string; tags?: string[]; tagged?: boolean; added?: boolean; name?: string } = {}): ChatRow => ({
+const chat = (id: string, o: { platform?: string; user?: string; phone?: string; at?: string; tags?: string[]; tagged?: boolean; added?: boolean; name?: string; ad?: [string, string | null] } = {}): ChatRow => ({
   id,
   platform: o.platform ?? "instagram",
   created_at: o.at ?? "2026-12-22T06:00:00Z",
-  ad_id: null,
+  ad_id: o.ad?.[0] ?? null,
+  ad_title: o.ad?.[1] ?? null,
   shared_phone: o.phone ? `91${o.phone}` : null,
   sheet_added_at: o.added ? "2026-12-22T06:05:00Z" : null,
   contacts: {
@@ -53,14 +54,23 @@ describe("what goes on the calling sheet", () => {
     const plan = planSheet(
       [
         chat("asha", { user: "asha", phone: "9800000001", added: true }),
-        chat("bela", { user: "bela", phone: "9800000002" }),
+        chat("bela", { user: "bela", phone: "9800000002", added: true }),
         chat("kavya", { platform: "whatsapp", phone: "9800000003", name: "kavya🪻🪻" }),
       ],
       calls,
       NOW
     );
-    expect(plan.fill).toEqual([{ row: 2, phone: "9800000001", name: "asha" }]);
+    expect(plan.fill).toEqual([{ username: "asha", phone: "", values: { "Number given": "9800000001" } }]);
     expect(plan.add).toEqual([]);
+  });
+
+  it("gives a row the team typed its ad and chat link, once", () => {
+    const seen = [chat("asha", { user: "asha", ad: ["1", null] }), chat("x", { user: "x", ad: ["1", "A_Friends-Cancel_IG"], added: true })];
+    const [f] = planSheet(seen, calls, NOW).fill;
+    expect(f.username).toBe("asha");
+    expect(f.values["Came from"]).toMatch(/^Ad: .*Friends/);
+    expect(f.values["ZernFlow chat"]).toMatch(/inbox\?c=asha$/);
+    expect(planSheet([{ ...seen[0], sheet_added_at: "2026-12-22T06:05:00Z" }], calls, NOW).fill).toEqual([]);
   });
 
   it("adds someone who wrote on both Instagram and WhatsApp once", () => {
@@ -68,21 +78,17 @@ describe("what goes on the calling sheet", () => {
     expect(plan.add.map((p) => p.conversationId)).toEqual(["ig"]);
   });
 
-  it("puts each value under its own column and leaves the caller's columns empty", () => {
-    const [p] = planSheet([chat("new", { user: "new_one", phone: "9800000005", name: "=IMPORTXML(1)" })], calls, NOW).add;
-    const row = sheetRow(["Name", ...HEAD.filter((h) => h !== "Name"), "Extra"], p, "Price?\nand dates");
-    expect(row.slice(0, 5)).toEqual(["'=IMPORTXML(1)", "22 Dec 2026", "https://www.instagram.com/new_one/", "'Price? and dates", "'9800000005"]);
-    expect(row.slice(5).every((c) => c === "")).toBe(true);
+  it("names every value by its column, in the India date", () => {
+    const c = chat("new", { user: "new_one", phone: "9800000005", name: "=IMPORTXML(1)", at: "2026-12-21T19:00:00Z" });
+    const [p] = planSheet([c], calls, NOW).add;
+    expect(sheetRow(p, c, new Map(), "Price?\nand dates")).toEqual({
+      "Date messaged": "2026-12-22",
+      Name: "=IMPORTXML(1)",
+      "Instagram link": "https://www.instagram.com/new_one/",
+      "Question asked": "Price? and dates",
+      "Number given": "9800000005",
+      "Came from": "Instagram, no ad seen",
+      "ZernFlow chat": "https://zernflow.updesk.in/dashboard/inbox?c=new",
+    });
   });
-
-  it("refuses to add rows to a sheet whose columns were renamed", () => {
-    const [p] = planSheet([chat("new", { user: "new_one" })], calls, NOW).add;
-    expect(() => sheetRow(HEAD.map((h) => (h === "Number given" ? "Phone" : h)), p, "")).toThrow(/Number given/);
-  });
-});
-
-it("keeps strangers' text as text and names columns like Sheets does", () => {
-  expect(textCell("+91 98")).toBe("'+91 98");
-  expect(textCell("  ")).toBe("");
-  expect([0, 4, 25, 26, 27].map(columnLetter)).toEqual(["A", "E", "Z", "AA", "AB"]);
 });
