@@ -10,136 +10,17 @@ import type { Database } from "@/lib/types/database";
 import { kaafilaApiUrl } from "./trip-facts";
 import { loadKnowledge } from "./knowledge";
 import { chatLink, esc } from "./slack";
+import { callsOf, istDay, lastTen, readSheet, sheetReadable, type CallRow } from "./call-sheet";
 
 type Db = SupabaseClient<Database>;
 
 const DAY_MS = 24 * 3600_000;
-const IST_MS = 5.5 * 3600_000;
 /** Someone who left a number longer ago than this is no longer chased in the report. */
 const CHASE_DAYS = 14;
 
 /** Tags of people who are not travellers asking about a trip. */
 const NOT_A_LEAD = new Set(["Creator", "Trip captain", "Agency", "Selling to us", "We messaged first"]);
 const SAID_NO = new Set(["Not interested", "Opted out"]);
-
-/** The India date of a moment, "2026-12-22". */
-export function istDay(at: number | string): string {
-  return new Date(new Date(at).getTime() + IST_MS).toISOString().slice(0, 10);
-}
-
-const lastTen = (s: string | null | undefined): string => {
-  const d = (s ?? "").replace(/\.0$/, "").replace(/\D/g, "");
-  return d.length >= 10 ? d.slice(-10) : "";
-};
-
-/* ---------------------------------------------------------------- the calling sheet */
-
-export interface CallRow {
-  row: number;
-  name: string;
-  username: string;
-  phone: string;
-  response: string;
-  /** India dates they were called on, oldest first. */
-  callDays: string[];
-  /** 0 to 1 as the caller judged it; null when not judged yet. */
-  probability: number | null;
-  next: string;
-}
-
-/** Splits CSV text, with quoted cells that hold commas and line breaks. Pure. */
-export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (c === '"') quoted = false;
-      else cell += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") {
-      row.push(cell);
-      cell = "";
-    } else if (c === "\n") {
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = "";
-    } else if (c !== "\r") cell += c;
-  }
-  if (cell || row.length) rows.push([...row, cell]);
-  return rows;
-}
-
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-
-/** "19th Dec | 21st Dec" -> dates. The sheet has no year: a date over a month ahead belongs to last year. Pure. */
-export function callDaysOf(text: string, now: number): string[] {
-  const out = new Set<string>();
-  for (const m of text.matchAll(/(\d{1,2})(?:st|nd|rd|th)?\s*([a-z]{3})[a-z]*/gi)) {
-    const month = MONTHS.indexOf(m[2].toLowerCase());
-    if (month < 0) continue;
-    const year = Number(istDay(now).slice(0, 4));
-    let at = Date.UTC(year, month, Number(m[1]));
-    if (at > now + 31 * DAY_MS) at = Date.UTC(year - 1, month, Number(m[1]));
-    out.add(new Date(at).toISOString().slice(0, 10));
-  }
-  return [...out].sort();
-}
-
-function probabilityOf(text: string): number | null {
-  const m = text.trim().match(/^(\d+(?:\.\d+)?)\s*(%?)$/);
-  if (!m) return null;
-  const n = Number(m[1]);
-  return m[2] || n > 1 ? n / 100 : n;
-}
-
-/** Reads the sheet by its column names, so a moved column is fine and a renamed one is an error, not a zero. Pure. */
-export function parseCalls(csv: string, now: number): CallRow[] {
-  const [head = [], ...body] = parseCsv(csv);
-  const names = head.map((h) => h.trim().toLowerCase());
-  const col = (name: string) => {
-    const i = names.indexOf(name.toLowerCase());
-    if (i < 0) throw new Error(`the "${name}" column is missing`);
-    return i;
-  };
-  const c = {
-    name: col("Name"),
-    link: col("Instagram link"),
-    phone: col("Number given"),
-    response: col("Response"),
-    days: col("Call Date"),
-    probability: col("Probability"),
-    next: col("Next Step"),
-  };
-  return body
-    .map((r, i) => ({
-      row: i + 2,
-      name: (r[c.name] ?? "").trim(),
-      username: (r[c.link] ?? "").match(/instagram\.com\/([^/?\s]+)/i)?.[1].toLowerCase() ?? "",
-      phone: lastTen(r[c.phone]),
-      response: (r[c.response] ?? "").trim(),
-      callDays: callDaysOf(r[c.days] ?? "", now),
-      probability: probabilityOf(r[c.probability] ?? ""),
-      next: (r[c.next] ?? "").trim(),
-    }))
-    .filter((r) => r.name || r.phone);
-}
-
-async function fetchCalls(now: number): Promise<CallRow[]> {
-  const url = process.env.CALL_SHEET_CSV_URL;
-  if (!url) throw new Error("CALL_SHEET_CSV_URL is not set");
-  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  // A sheet that is no longer shared answers 200 with Google's sign-in page.
-  if (!/text\/csv/i.test(res.headers.get("content-type") ?? "")) throw new Error("the sheet is not shared by link any more");
-  return parseCalls(await res.text(), now);
-}
 
 /* ---------------------------------------------------------------- people who wrote */
 
@@ -158,12 +39,16 @@ export interface ChatRow {
   id: string;
   platform: string;
   created_at: string;
+  late_conversation_id?: string | null;
+  sheet_added_at?: string | null;
+  channels?: { late_account_id: string } | null;
   ad_id: string | null;
   shared_phone: string | null;
   contacts: {
     display_name: string | null;
     contact_channels: { platform_sender_id: string; platform_username: string | null }[];
     contact_tags: { tags: { name: string } | null }[];
+    contact_tagging?: { tagged_at: string | null } | null;
   } | null;
 }
 
@@ -194,15 +79,15 @@ export function peopleOf(rows: ChatRow[]): Person[] {
   return [...out.values()];
 }
 
-async function fetchPeople(db: Db, workspaceId: string, now: number): Promise<Person[]> {
-  const since = new Date(now - (CHASE_DAYS + 1) * DAY_MS).toISOString();
+/** Chats started since a moment, oldest first, with the person behind each. `more` adds columns to read. */
+export async function fetchChats(db: Db, workspaceId: string, since: string, more = ""): Promise<ChatRow[]> {
   const rows: ChatRow[] = [];
   // PostgREST gives at most 1000 rows a call.
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db
       .from("conversations")
       .select(
-        "id, platform, created_at, ad_id, shared_phone, contacts(display_name, contact_channels(platform_sender_id, platform_username), contact_tags(tags(name)))"
+        "id, platform, created_at, ad_id, shared_phone, contacts(display_name, contact_channels(platform_sender_id, platform_username), contact_tags(tags(name)), contact_tagging(tagged_at))" + more
       )
       .eq("workspace_id", workspaceId)
       .gte("created_at", since)
@@ -211,7 +96,7 @@ async function fetchPeople(db: Db, workspaceId: string, now: number): Promise<Pe
       .range(from, from + 999);
     if (error) throw new Error(error.message);
     rows.push(...((data ?? []) as unknown as ChatRow[]));
-    if ((data ?? []).length < 1000) return peopleOf(rows);
+    if ((data ?? []).length < 1000) return rows;
   }
 }
 
@@ -299,15 +184,24 @@ export interface ToCall {
   conversationId: string | null;
 }
 
+const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** This person's row on the sheet: by number, by Instagram name, or by name when the row has neither. Pure. */
+export function rowOf(p: Person, calls: CallRow[]): CallRow | undefined {
+  return (
+    calls.find((c) => (p.phone && c.phone === p.phone) || (p.username && c.username === p.username)) ??
+    calls.find((c) => !c.phone && !c.username && letters(p.name) && letters(c.name) === letters(p.name))
+  );
+}
+
 /** People with a number whom nobody has called: missing from the sheet, or on it with no call date. Newest first. Pure. */
 export function notCalled(people: Person[], calls: CallRow[], now: number): ToCall[] {
   const oldest = istDay(now - CHASE_DAYS * DAY_MS);
-  const find = (p: Person) => calls.find((c) => (p.phone && c.phone === p.phone) || (p.username && c.username === p.username));
   const out: ToCall[] = [];
   const listed = new Set<string>();
   for (const p of people) {
     if (!p.phone || p.saidNo || p.day < oldest || listed.has(p.phone)) continue;
-    const row = find(p);
+    const row = rowOf(p, calls);
     if (row && (row.callDays.length || verdict(row) === "no")) continue;
     listed.add(p.phone);
     out.push({ name: p.name, phone: p.phone, day: p.day, gap: !row ? "not on the sheet" : row.phone ? "" : "number not on the sheet", conversationId: p.conversationId });
@@ -434,13 +328,13 @@ async function source<T>(read: Promise<T>): Promise<Source<T>> {
 }
 
 export function funnelOn(): boolean {
-  return !!process.env.CALL_SHEET_CSV_URL;
+  return sheetReadable();
 }
 
 export async function funnelReport(db: Db, workspaceId: string, now = Date.now()): Promise<string> {
   const [people, calls, ads, seats] = await Promise.all([
-    source(fetchPeople(db, workspaceId, now)),
-    source(fetchCalls(now)),
+    source(fetchChats(db, workspaceId, new Date(now - (CHASE_DAYS + 1) * DAY_MS).toISOString()).then(peopleOf)),
+    source(readSheet().then((rows) => callsOf(rows, now))),
     source(fetchAds(db, workspaceId, istDay(now - 6 * DAY_MS), istDay(now))),
     source(fetchSeats()),
   ]);

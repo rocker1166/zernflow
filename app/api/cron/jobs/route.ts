@@ -12,6 +12,7 @@ import { OPT_OUT_JOB, OPT_OUT_MAX_ATTEMPTS, runOptOut, type OptOutPayload } from
 import { AI_FOLLOW_UP_JOB, AI_REPLY_JOB, agentWorkspaces, runAiJob } from "@/lib/ai-agent/run";
 import { AI_REPORT_JOB, ensureReportJob, runDailyReport } from "@/lib/ai-agent/report";
 import { slackOn } from "@/lib/ai-agent/slack";
+import { runSheetSync } from "@/lib/ai-agent/sheet-sync";
 
 // Signals the handler to skip retry/backoff and route straight to the
 // failed + settle branch (which performs/re-attempts the session cancel).
@@ -219,6 +220,9 @@ export async function GET(request: NextRequest) {
       failed++;
     }
   }
+
+  // Last, so replies never wait for Google.
+  await runSheetSync(supabase, agentWorkspaces());
 
   return NextResponse.json({ processed, failed, total: jobs.length });
 }

@@ -747,6 +747,7 @@ export interface Database {
           slack_thread_ts: string | null;
           shared_phone: string | null;
           pinned_at: string | null;
+          sheet_added_at: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -769,6 +770,7 @@ export interface Database {
           slack_thread_ts?: string | null;
           shared_phone?: string | null;
           pinned_at?: string | null;
+          sheet_added_at?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -786,6 +788,7 @@ export interface Database {
           slack_thread_ts?: string | null;
           shared_phone?: string | null;
           pinned_at?: string | null;
+          sheet_added_at?: string | null;
           updated_at?: string;
         };
         Relationships: [

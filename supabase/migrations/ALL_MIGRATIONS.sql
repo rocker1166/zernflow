@@ -1274,3 +1274,8 @@ create index conversations_shared_phone on conversations (workspace_id, last_mes
 -- 00025_pinned_chats.sql
 -- A chat pinned by the team stays on top of everyone's Inbox.
 alter table conversations add column pinned_at timestamptz;
+
+-- 00026_sheet_added.sql
+-- When a chat's person was put on the team's calling sheet (or found there). Set once, so a row the team deletes
+-- from the sheet is not added again.
+alter table conversations add column sheet_added_at timestamptz;

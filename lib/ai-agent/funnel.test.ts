@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { adDaysOf, callDaysOf, notCalled, parseCalls, peopleOf, renderFunnel, type ChatRow, type FunnelInput } from "./funnel";
+import { adDaysOf, notCalled, peopleOf, renderFunnel, type ChatRow, type FunnelInput } from "./funnel";
+import { callDaysOf, callsOf, parseCsv } from "./call-sheet";
+
+const parseCalls = (csv: string, now: number) => callsOf(parseCsv(csv), now);
 
 // 22 Dec 2026, 21:00 IST
 const NOW = Date.UTC(2026, 11, 22, 15, 30);
