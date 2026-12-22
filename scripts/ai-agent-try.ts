@@ -59,6 +59,7 @@ async function main() {
       now,
       followUp: false,
       sentPdfs: c.sentPdfs,
+      opening: !c.chat.some(([from]) => from === "us"),
       teamNotes: (c.notes ?? []).map(([scope, text], i) => ({ id: i + 1, scope, text, added_by: null, created_at: new Date(now).toISOString() })),
     });
     const res = await askBrain(p.input);

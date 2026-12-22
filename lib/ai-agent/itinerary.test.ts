@@ -32,6 +32,15 @@ describe("which PDF goes with a reply", () => {
     expect(pdfsFor([LINK], "other-3", [], [])).toEqual([]);
   });
 
+  it("goes with our opening reply, asked for or not", () => {
+    expect(pdfsFor(["It's ₹21,999 per person."], "", [kashmir, bir], [], "kashmir-1")).toEqual([kashmir]);
+    expect(pdfsFor(["Hey!"], "", [kashmir], ["kashmir-1"], "kashmir-1")).toEqual([]);
+    expect(pdfsFor(["https://kaafila.club/trip/bir-2"], "", [kashmir, bir], [], "kashmir-1")).toEqual([bir]);
+    expect(pdfsFor(["Hey!"], "", [bir], [], "kashmir-1")).toEqual([]);
+    expect(itineraryRule([kashmir], [], "kashmir-1")).toContain("OPENING reply");
+    expect(itineraryRule([kashmir], [], "")).not.toContain("OPENING");
+  });
+
   it("sends two at most", () => {
     const many = ["a", "b", "c"].map((s) => pdf(s));
     expect(pdfsFor(["a", "b", "c"].map((s) => `https://kaafila.club/trip/${s}`), "", many, [])).toHaveLength(2);

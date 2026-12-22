@@ -167,6 +167,7 @@ export async function runAiJob(
     followUp: kind === "follow_up",
     teamNotes: await loadTeamNotes(supabase, conv.workspace_id),
     sentPdfs: await sentItineraries(supabase, conv.id),
+    opening: kind === "reply" && !(await hasSentReply(supabase, conv.id)),
   });
   const tripKey = prepared.tripKey;
 
@@ -313,6 +314,16 @@ export async function runAiJob(
 
   if (kind === "reply" && shouldFollowUp(answer)) await queueFollowUp(supabase, conv.id);
   return { outcome: "sent" };
+}
+
+/** True when a reply of ours (the AI's, or its draft sent by a person) already went out in this chat. */
+async function hasSentReply(supabase: Db, conversationId: string): Promise<boolean> {
+  const { count } = await supabase
+    .from("ai_replies")
+    .select("id", { count: "exact", head: true })
+    .eq("conversation_id", conversationId)
+    .eq("status", "sent");
+  return !!count;
 }
 
 /** One alert per chat per day: a chat that keeps needing the team doesn't page everyone on every message. */

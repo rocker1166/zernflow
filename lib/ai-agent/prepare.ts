@@ -42,6 +42,8 @@ export interface ChatSetting {
   teamNotes?: TeamNote[];
   /** Trips whose itinerary PDF already went out in this chat. */
   sentPdfs?: string[];
+  /** No reply of ours has gone out in this chat yet: the opening reply carries the trip's PDF. */
+  opening?: boolean;
 }
 
 export interface Prepared {
@@ -59,6 +61,8 @@ export interface Prepared {
   /** Itinerary PDFs that may go out now, and the ones this chat already got. */
   pdfs: Itinerary[];
   sentPdfs: string[];
+  /** The trip whose PDF the opening reply carries; empty when this is not the opening reply. */
+  openingSlug: string;
 }
 
 export function lastInboundText(chat: ChatLine[]): string {
@@ -85,6 +89,8 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
   const bookable = [trip, otherTrip].filter((t) => t !== null);
   // The full trip last: it carries every room price, the list only the lowest.
   const pdfs = sendable(await loadItineraries(), [...openTrips, ...bookable.filter((t) => openTrips.some((o) => o.slug === t.slug))]);
+  // The trip they named wins over the one the ad or the default picked.
+  const openingSlug = s.opening && !s.followUp ? (otherTrip?.slug ?? trip?.slug ?? "") : "";
   const teamBlock = renderTeamNotes(notes, tripKey);
 
   const context = [
@@ -93,7 +99,7 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
     s.platform === "whatsapp"
       ? `Channel rule: WhatsApp. We already have their number${theirNumber ? ` (${theirNumber})` : ""}. Never ask for it; when the team must step in, say our team will call them on this number.`
       : "Channel rule: Instagram/Facebook. The team can only call them if they share their number.",
-    itineraryRule(pdfs, sentPdfs),
+    itineraryRule(pdfs, sentPdfs, openingSlug),
     s.platform === "whatsapp" ? "" : numberRule(s.chat, indianNumbers(theirText).length > 0),
     `Their name on ${s.platform}: ${s.contactName ?? "unknown"}`,
     s.adTitle ? `They came from the Meta ad "${s.adTitle}"` : s.adId ? "They came from one of our Meta ads" : "Not from a known ad",
@@ -128,6 +134,7 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
     platform: s.platform,
     pdfs,
     sentPdfs,
+    openingSlug,
     theirPhones: new Set([
       ...indianNumbers(theirText),
       ...(s.waSenderId ? [s.waSenderId.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "")] : []),
@@ -142,9 +149,13 @@ export function withGroupTotals(amounts: number[]): Set<number> {
   return out;
 }
 
-/** The PDFs that go with this answer. Adds the trip link to the answer when they asked for a PDF and it has none. */
+/** Not for an opening PDF: these chats aren't about a trip they might book. */
+const NO_OPENING_PDF = new Set<AgentAnswer["intent"]>(["spam", "complaint", "existing_booking"]);
+
+/** The PDFs that go with this answer. Adds the trip link to the answer when a PDF goes and the answer has no link to it. */
 export function attachPdfs(answer: AgentAnswer, p: Prepared): Itinerary[] {
-  const pdfs = answer.reply.length ? pdfsFor(answer.reply, answer.pdf ?? "", p.pdfs, p.sentPdfs) : [];
+  const opening = answer.handoff !== "human" && !NO_OPENING_PDF.has(answer.intent) ? p.openingSlug : "";
+  const pdfs = answer.reply.length ? pdfsFor(answer.reply, answer.pdf ?? "", p.pdfs, p.sentPdfs, opening) : [];
   answer.reply = withTripLink(answer.reply, pdfs, p.platform);
   return pdfs;
 }

@@ -1,6 +1,7 @@
 /**
  * Itinerary PDFs the agent attaches in a chat (Suman, 19 Dec 2026): whenever a reply has a trip's link, the trip's PDF goes
- * with it, once per chat, and again when they ask for it. The files live in the knowledge base as
+ * with it, once per chat, and again when they ask for it. Since 22 Dec our opening reply in every chat carries it too,
+ * asked for or not. The files live in the knowledge base as
  * `itineraries/<trip slug>.pdf`; sync.sh writes a small `<trip slug>.json` next to each with what the PDF says.
  *
  * A PDF that no longer matches the live trip (price or start date changed) is never sent.
@@ -73,11 +74,22 @@ export function linkedSlugs(text: string): string[] {
   return [...new Set([...text.matchAll(/kaafila\.club\/trip\/([a-z0-9-]+)/gi)].map((m) => m[1].toLowerCase()))];
 }
 
-/** Pure: which PDFs go with this reply. Asked for = always; linked = only the first time in this chat. */
-export function pdfsFor(reply: string[], askedSlug: string, available: Itinerary[], alreadySent: string[]): Itinerary[] {
+/**
+ * Pure: which PDFs go with this reply. Asked for = always; linked = only the first time in this chat. `openingSlug` is
+ * the chat's trip on our opening reply: it goes too, unless the reply already carries another trip's PDF.
+ */
+export function pdfsFor(
+  reply: string[],
+  askedSlug: string,
+  available: Itinerary[],
+  alreadySent: string[],
+  openingSlug = ""
+): Itinerary[] {
   const linked = linkedSlugs(reply.join("\n")).filter((s) => !alreadySent.includes(s));
   const want = [...new Set([askedSlug.trim().toLowerCase(), ...linked])];
-  return want.flatMap((s) => available.find((p) => p.slug === s) ?? []).slice(0, MAX_PER_REPLY);
+  const found = want.flatMap((s) => available.find((p) => p.slug === s) ?? []);
+  const opening = available.find((p) => p.slug === openingSlug && !alreadySent.includes(p.slug));
+  return (found.length || !opening ? found : [opening]).slice(0, MAX_PER_REPLY);
 }
 
 /** Pure: the PDF they asked for always comes with the trip's link. */
@@ -90,9 +102,13 @@ export function withTripLink(reply: string[], pdfs: Itinerary[], platform: strin
 }
 
 /** What the model is told about the PDFs. Pure. */
-export function itineraryRule(available: Itinerary[], alreadySent: string[]): string {
+export function itineraryRule(available: Itinerary[], alreadySent: string[], openingSlug = ""): string {
   if (!available.length) return "Itinerary PDF: none for this trip. Share the trip link instead, and don't mention a PDF.";
+  const opening = available.some((p) => p.slug === openingSlug && !alreadySent.includes(p.slug));
   return [
+    ...(opening
+      ? [`This is our OPENING reply: the code attaches the ${openingSlug} itinerary PDF to it whatever they asked. Answer them, put that trip's link in the reply and say in a few words that the full day-by-day plan is attached.`]
+      : []),
     "Itinerary PDFs we can attach in this chat:",
     ...available.map((p) => `- ${p.slug}: ${alreadySent.includes(p.slug) ? "ALREADY SENT in this chat" : "not sent yet"}`),
     "The code attaches a trip's PDF by itself when your reply has that trip's link and it wasn't sent yet. Then say in a few words that the day-by-day PDF is attached.",
