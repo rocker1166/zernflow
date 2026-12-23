@@ -20,12 +20,13 @@ import {
   type ZernioMessage,
 } from "./chat";
 import { bookingUrl } from "./trip-facts";
-import { attachPdfs, prepare, review } from "./prepare";
+import { finishReply, prepare, review } from "./prepare";
+import { withOutreach } from "./host-reply";
 import { sendItinerary, sentItineraries, type Itinerary, type SendTarget } from "./itinerary";
 import { alertsOn, sendTeamAlert, type AlertInput } from "./team-alert";
 import { postLeadTurn, type LeadTurn } from "./slack-leads";
 import { askBrain, BrainBusyError, type AgentAnswer } from "./brain";
-import { loadTeamNotes, withSignOff } from "./team-notes";
+import { loadTeamNotes } from "./team-notes";
 
 type Db = SupabaseClient<Database>;
 
@@ -125,7 +126,7 @@ export async function runAiJob(
 
   const zernio = createZernioClient(ws.late_api_key_encrypted);
   const chat = toChat(await readChat(zernio, conv.late_conversation_id, channel.late_account_id));
-  const botTexts = await automationTexts(supabase, conv.id);
+  const botTexts = withOutreach(await automationTexts(supabase, conv.id), chat);
   const now = Date.now();
 
   let answersAt: number;
@@ -198,9 +199,8 @@ export async function runAiJob(
     throw err;
   }
 
-  // Our contact line on every Instagram/Facebook reply; the guard checks it with the rest.
-  const pdfs = attachPdfs(answer, prepared);
-  answer.reply = withSignOff(answer.reply, prepared.signOff);
+  // The PDF and our contact line, or a host's fixed message; the guard checks it all.
+  const pdfs = finishReply(answer, prepared);
   const problems = review(answer, prepared, pdfs);
 
   const base = {

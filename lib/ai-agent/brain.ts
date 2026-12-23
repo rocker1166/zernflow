@@ -43,6 +43,8 @@ export interface AgentAnswer {
   pdf?: string;
   /** They may travel with us as a customer. False for hosts, creators, partners, job seekers. Missing = true. */
   traveller?: boolean;
+  /** Hosts and partners only: how far the chat is (see host-reply.ts). */
+  host_step?: "hello" | "details" | "none";
 }
 
 const S = (description?: string) => ({ type: "STRING", ...(description ? { description } : {}) });
@@ -86,6 +88,12 @@ const ANSWER_SCHEMA = {
       description:
         "true if they write as someone who may travel with us (or you can't tell yet, e.g. only 'hi'). false for creators/influencers, collaboration or barter asks, people who want to host or list their own trips, agencies, hotels, vendors, job seekers.",
     },
+    host_step: {
+      type: "STRING",
+      enum: ["hello", "details", "none"],
+      description:
+        "Only for intent partnership. hello = a possible host who only greeted us, showed interest or asked about the programme, and told us nothing yet about their trips or community. details = they told us anything about their trips, group, community or page, or they are a creator, agency, hotel or vendor with a proposal. none = they said no, or only 'ok' / 'thanks'. Everyone else: none.",
+    },
     pdf: S("Slug of the trip whose itinerary PDF to attach, only when they asked for the itinerary, plan, details or PDF. Else empty."),
     sources: {
       type: "ARRAY",
@@ -94,8 +102,8 @@ const ANSWER_SCHEMA = {
         "Before writing the reply: each fact you will state, with the exact line of trip_facts or the knowledge base it comes from. A fact with no line must not be in the reply.",
     },
   },
-  required: ["reply", "intent", "stage", "handoff", "handoff_reason", "lead", "confidence", "missing_fact", "sources", "pdf", "traveller"],
-  propertyOrdering: ["intent", "stage", "missing_fact", "sources", "handoff", "handoff_reason", "lead", "confidence", "traveller", "pdf", "reply"],
+  required: ["reply", "intent", "stage", "handoff", "handoff_reason", "lead", "confidence", "missing_fact", "sources", "pdf", "traveller", "host_step"],
+  propertyOrdering: ["intent", "stage", "missing_fact", "sources", "handoff", "handoff_reason", "lead", "confidence", "traveller", "host_step", "pdf", "reply"],
 };
 
 const INSTRUCTIONS = `You answer Instagram, Facebook and WhatsApp messages for Kaafila, a group-travel company in India, as the Kaafila team.

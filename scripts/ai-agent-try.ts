@@ -4,9 +4,9 @@
  *   GEMINI_API_KEY=... npx tsx scripts/ai-agent-try.ts <kb-dir> <tests.json> [case-name-filter]
  */
 import { readFileSync } from "node:fs";
-import { attachPdfs, prepare, review } from "../lib/ai-agent/prepare";
+import { finishReply, prepare, review } from "../lib/ai-agent/prepare";
 import { askBrain } from "../lib/ai-agent/brain";
-import { withSignOff } from "../lib/ai-agent/team-notes";
+import { withOutreach } from "../lib/ai-agent/host-reply";
 import { decideReply, type ChatLine } from "../lib/ai-agent/chat";
 import { alertText } from "../lib/ai-agent/team-alert";
 
@@ -45,7 +45,7 @@ async function main() {
   for (const c of tests.cases.filter((x) => !filter || x.name.includes(filter))) {
     const now = Date.now();
     const chat = toLines(c, now);
-    const d = decideReply(chat, new Set(), now);
+    const d = decideReply(chat, withOutreach(new Set(), chat), now);
     const platform = c.platform ?? "instagram";
     const p = await prepare({
       platform,
@@ -64,8 +64,7 @@ async function main() {
     });
     const res = await askBrain(p.input);
     const a = res.answer;
-    const pdfs = attachPdfs(a, p);
-    a.reply = withSignOff(a.reply, p.signOff);
+    const pdfs = finishReply(a, p);
     const problems = review(a, p, pdfs);
     console.log(`\n=== ${c.name} [${platform}]  (live agent would answer: ${d.answer ? "yes" : `no, ${(d as { reason: string }).reason}`})`);
     for (const [from, text] of c.chat) console.log(`  ${from.toUpperCase().padEnd(4)} ${text}`);

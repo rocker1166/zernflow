@@ -21,7 +21,8 @@ import type { AgentAnswer, BrainInput } from "./brain";
 import { whatsappNumber } from "@/lib/profile-link";
 import { numberRule } from "./ask-number";
 import { itineraryRule, loadItineraries, pdfsFor, sendable, withTripLink, type Itinerary } from "./itinerary";
-import { notesText, renderTeamNotes, signOffFor, type TeamNote } from "./team-notes";
+import { notesText, renderTeamNotes, SIGN_OFF_PLATFORMS, signOffFor, withSignOff, type TeamNote } from "./team-notes";
+import { hostReply, invitedAsHost, isHostAnswer, type HostTexts } from "./host-reply";
 
 export const ALLOWED_HOSTS = ["kaafila.club", "instagram.com", "wa.me", "apps.apple.com", "play.google.com"];
 const MIN_CONFIDENCE = 0.6;
@@ -57,6 +58,10 @@ export interface Prepared {
   theirPhones: Set<string>;
   /** The closing line the code adds to every reply on this platform (null = none). */
   signOff: string | null;
+  /** For the fixed host messages: the chat, whether we invited them to host, and the team's own wording if set. */
+  chat: ChatLine[];
+  invitedHost: boolean;
+  hostTexts: Partial<HostTexts>;
   platform: string;
   /** Itinerary PDFs that may go out now, and the ones this chat already got. */
   pdfs: Itinerary[];
@@ -93,6 +98,7 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
   // The trip they named wins over the one the ad or the default picked.
   const tripSlug = otherTrip?.slug ?? trip?.slug ?? "";
   const opening = !!s.opening && !s.followUp;
+  const invitedHost = invitedAsHost(s.chat);
   const teamBlock = renderTeamNotes(notes, tripKey);
 
   const context = [
@@ -103,6 +109,9 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
       : "Channel rule: Instagram/Facebook. The team can only call them if they share their number.",
     itineraryRule(pdfs, sentPdfs, tripSlug, opening),
     s.platform === "whatsapp" ? "" : numberRule(s.chat, indianNumbers(theirText).length > 0),
+    invitedHost
+      ? "We wrote to them first, inviting them to be a Community Host. Whatever they answer, a bare hello too, is about hosting: intent partnership, traveller false, and set host_step. Only if they clearly ask to join one of our trips themselves are they a traveller."
+      : "",
     `Their name on ${s.platform}: ${s.contactName ?? "unknown"}`,
     s.adTitle ? `They came from the Meta ad "${s.adTitle}"` : s.adId ? "They came from one of our Meta ads" : "Not from a known ad",
     tripKb?.name ? `Trip this chat is about: ${tripKb.name}` : "No trip matched yet",
@@ -133,6 +142,9 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
       ...amountsIn(notesText(tripNotes)),
     ]),
     signOff,
+    chat: s.chat,
+    invitedHost,
+    hostTexts: kb.routing.hostReplies ?? {},
     platform: s.platform,
     pdfs,
     sentPdfs,
@@ -167,6 +179,30 @@ export function attachPdfs(answer: AgentAnswer, p: Prepared): Itinerary[] {
   const opening = p.opening && answer.handoff !== "human" && !NO_OPENING_PDF.has(answer.intent);
   const pdfs = answer.reply.length ? pdfsFor(answer.reply, answer.pdf ?? "", p.pdfs, p.sentPdfs, p.tripSlug, opening) : [];
   answer.reply = withTripLink(answer.reply, pdfs, p.platform);
+  return pdfs;
+}
+
+/**
+ * What the code adds to the model's answer before the guard sees it. A host or partner on Instagram/Facebook gets the
+ * team's fixed message and nothing else; everyone else gets the trip's PDF and our closing line. Returns the PDFs to send.
+ */
+export function finishReply(answer: AgentAnswer, p: Prepared): Itinerary[] {
+  if (SIGN_OFF_PLATFORMS.includes(p.platform) && isHostAnswer(answer, p.invitedHost)) {
+    const step = answer.intent === "greeting" ? "hello" : answer.host_step;
+    answer.reply = p.input.followUp
+      ? []
+      : hostReply(step, p.chat, Boolean(answer.lead.phone) || p.theirPhones.size > 0, p.hostTexts);
+    answer.intent = "partnership";
+    answer.traveller = false;
+    // The text is the team's own, so nothing in it needs a person's check first; they do take over from here.
+    answer.handoff = "callback";
+    answer.handoff_reason ||= "host or partner";
+    answer.missing_fact = "";
+    answer.confidence = 1;
+    return [];
+  }
+  const pdfs = attachPdfs(answer, p);
+  answer.reply = withSignOff(answer.reply, p.signOff);
   return pdfs;
 }
 
