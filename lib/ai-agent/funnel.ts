@@ -226,7 +226,7 @@ export function notCalled(people: Person[], calls: CallRow[], now: number): ToCa
   for (const c of calls) {
     if (!c.phone || c.callDays.length || verdict(c) === "no" || booked(c) || listed.has(c.phone) || known.has(c.phone)) continue;
     listed.add(c.phone);
-    out.push({ name: c.name, phone: c.phone, day: null, gap: "", conversationId: null });
+    out.push({ name: c.name, phone: c.phone, day: c.formDay || null, gap: "", conversationId: null });
   }
   return out.sort((a, b) => (b.day ?? "").localeCompare(a.day ?? ""));
 }
@@ -274,6 +274,11 @@ export function renderFunnel(input: FunnelInput): string {
     table.push(["Left a number", ...cells((from) => since(from).filter((p) => p.phone).length)]);
   }
 
+  if (calls.ok && calls.value.some((c) => c.formDay)) {
+    const filled = (from: string) => calls.value.filter((c) => c.formDay >= from && c.formDay <= today && !/^not a lead$/i.test(c.status)).length;
+    table.push(["Filled the ad form", ...cells(filled)]);
+  }
+
   const calledSince = (from: string) => (calls.ok ? calls.value.filter((c) => c.callDays.some((d) => d >= from && d <= today)) : []);
   if (!calls.ok) problems.push(`The calling sheet could not be read: ${calls.error}`);
   else {
@@ -316,7 +321,7 @@ export function renderFunnel(input: FunnelInput): string {
         L.push(
           ...list(waiting, (w) => {
             const who = w.conversationId ? `<${chatLink(w.conversationId)}|${esc(w.name)}>` : esc(w.name);
-            return `• ${who} ${w.phone}${w.day ? `, wrote ${shortDay(w.day)}` : ""}${w.gap ? `, *${w.gap}*` : ""}`;
+            return `• ${who} ${w.phone}${w.day ? `, ${w.conversationId ? "wrote" : "filled the form"} ${shortDay(w.day)}` : ""}${w.gap ? `, *${w.gap}*` : ""}`;
           })
         );
       }

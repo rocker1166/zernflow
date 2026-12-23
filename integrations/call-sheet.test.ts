@@ -3,7 +3,7 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 /** Runs the sheet's script against a tiny stand-in for Google Sheets. */
-function sheet(rows: string[][], work: object = { add: [], fill: [], mark: [] }, status = 200) {
+function sheet(rows: string[][], work: object = { add: [], fill: [], mark: [] }, status = 200, forms: string[][] = []) {
   const sent: { key: string; rows?: string[][]; done?: string[] }[] = [];
   const grid = rows.map((r) => [...r]);
   const cell = (r: number, c: number) => grid[r - 1]?.[c - 1] ?? "";
@@ -20,8 +20,12 @@ function sheet(rows: string[][], work: object = { add: [], fill: [], mark: [] },
     },
   });
   const tab = { getRange: range, getLastColumn: () => rows[0].length, getMaxRows: () => Math.max(20, grid.length), getName: () => "Kashmir enquiries" };
+  // Meta's own tab. Empty here means the sheet has no such tab.
+  const formTab = { getLastRow: () => forms.length, getDataRange: () => ({ getDisplayValues: () => forms }) };
+  const props: Record<string, string> = {};
   const ctx = vm.createContext({
-    SpreadsheetApp: { getActive: () => ({ getSheetByName: () => tab, getSpreadsheetTimeZone: () => "Asia/Kolkata" }), flush() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), setProperties: (p: object) => void Object.assign(props, p) }) },
+    SpreadsheetApp: { getActive: () => ({ getSheetByName: (n: string) => (n === "Meta form leads" ? (forms.length ? formTab : null) : tab), getSpreadsheetTimeZone: () => "Asia/Kolkata" }), flush() {} },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Logger: { log() {} },
     UrlFetchApp: {
@@ -64,6 +68,29 @@ describe("the script in the calling sheet", () => {
     expect([s.grid[1][4], s.grid[1][5]]).toEqual(["'9800000002", "To call"]);
     expect([s.grid[2][4], s.grid[2][5]]).toEqual(["ask her", "Not a lead"]);
     expect(s.sent).toHaveLength(1);
+  });
+
+  it("copies a form lead once, skips a number already there, and never brings back a deleted row", () => {
+    const FORM = ["id", "created_time", "ad_name", "full_name", "phone_number"];
+    const at = "2026-12-23T14:50:00+05:30";
+    const forms = [
+      FORM,
+      ["l:1", at, "C_Solo-Not-Alone_FORM", "=Kavya", "p:+919800000009"],
+      ["l:2", at, "C_Solo-Not-Alone_FORM", "Asha again", "p:+919800000001"],
+      ["l:3", at, "", "<test lead: dummy data for full_name>", "<test lead: dummy data for phone_number>"],
+    ];
+    const s = sheet([HEAD, ["=ROW()-1", "x", "Asha", "https://www.instagram.com/asha/", "9800000001", "Interested"]], undefined, 200, forms);
+    s.collect();
+    expect(s.grid).toHaveLength(3);
+    expect(s.grid[2].slice(0, 6)).toEqual(["=ROW()-1", "date 2026-12-23", "'=Kavya", "'Ad form", "'9800000009", "To call"]);
+    expect(s.grid[1][5]).toBe("Interested");
+    // ZernFlow hears about the lead in the same run, so a chat from that number is matched to this row.
+    expect(s.sent[0].rows).toHaveLength(3);
+    s.collect();
+    expect(s.grid).toHaveLength(3);
+    s.grid.pop();
+    s.collect();
+    expect(s.grid).toHaveLength(2);
   });
 
   it("changes nothing when ZernFlow refuses", () => {

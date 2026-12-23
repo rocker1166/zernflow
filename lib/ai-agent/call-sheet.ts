@@ -40,6 +40,8 @@ export interface CallRow {
   next: string;
   /** The Status column; "" on a sheet without one. */
   status: string;
+  /** The India date they filled the form on our ad; "" for everyone who came another way. */
+  formDay: string;
 }
 
 /** Splits CSV text, with quoted cells that hold commas and line breaks. Pure. */
@@ -112,6 +114,8 @@ export function callsOf(rows: string[][], now: number): CallRow[] {
     probability: columnOf(head, "Probability"),
     next: columnOf(head, "Next Step"),
     status: head.findIndex((h) => h.trim().toLowerCase() === "status"),
+    from: head.findIndex((h) => h.trim().toLowerCase() === "came from"),
+    wrote: head.findIndex((h) => h.trim().toLowerCase() === "date messaged"),
   };
   return body
     .map((r, i) => ({
@@ -125,6 +129,8 @@ export function callsOf(rows: string[][], now: number): CallRow[] {
       probability: probabilityOf(r[c.probability] ?? ""),
       next: (r[c.next] ?? "").trim(),
       status: (c.status >= 0 ? (r[c.status] ?? "") : "").trim(),
+      // "Ad form: Solo Not Alone", written by the script in the sheet (forms_).
+      formDay: c.from >= 0 && c.wrote >= 0 && /^ad form/i.test((r[c.from] ?? "").trim()) ? (callDaysOf(r[c.wrote] ?? "", now)[0] ?? "") : "",
     }))
     .filter((r) => r.name || r.phone || r.username);
 }

@@ -1,7 +1,8 @@
 /**
  * Kaafila calling sheet. Lives inside the Google Sheet (Extensions > Apps Script) and can reach only that sheet.
  *
- * Every 5 minutes it sends the rows to ZernFlow and adds the new people ZernFlow sends back (collect). It also keeps
+ * Every 5 minutes it copies new people from Meta's lead form (Meta writes them to the "Meta form leads" tab by itself),
+ * then sends the rows to ZernFlow and adds the new people ZernFlow sends back (collect). It also keeps
  * Status right while the team types (onEdit). It never changes Response, Call Date, Call Time, Probability or Next Step.
  *
  * Source of truth: integrations/call-sheet.gs in ZernFlow. KEY is ZernFlow's CALL_SHEET_KEY; it opens nothing else.
@@ -15,6 +16,7 @@ var ZERNFLOW = 'https://zernflow.updesk.in/api/call-sheet';
 var TAB = 'Kashmir enquiries';
 var TODO = 'To do today';
 var DAYS = 'Day by day';
+var FORMS = 'Meta form leads';
 var FIRST_DAY = 'DATE(2026,12,10)';
 
 var STATUSES = [
@@ -35,15 +37,67 @@ function collect() {
   // The last run is still busy: the next one is 5 minutes away.
   if (!lock.tryLock(1000)) return;
   try {
+    // First, and on its own: a ZernFlow that is down must not hold back a form lead, nor the other way round.
+    var formError = null;
+    try { forms_(); } catch (e) { formError = e; }
     var work = ask_({ rows: read_() });
     var did = apply_(work.add, work.fill);
     SpreadsheetApp.flush();
     // Only after the rows are in: if this fails, the people are found on the sheet next time.
     if (work.mark.length) ask_({ done: work.mark });
     Logger.log('Added ' + did.added + ', filled ' + did.filled);
+    if (formError) throw formError;
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ---------------------------------------------------------------- people who filled Meta's lead form */
+
+/** Copies new form leads to the main tab. A lead is copied once: a row the team deletes stays deleted. */
+function forms_() {
+  var f = SpreadsheetApp.getActive().getSheetByName(FORMS);
+  if (!f || f.getLastRow() < 2) return;
+  var props = PropertiesService.getScriptProperties();
+  var seen = props.getProperties();
+  var leads = formLeads_(f.getDataRange().getDisplayValues(), seen);
+  if (!leads.length) return;
+  var did = apply_(leads.map(function (l) { return l.row; }), []);
+  SpreadsheetApp.flush();
+  var done = {};
+  leads.forEach(function (l) { done['lead:' + l.id] = '1'; });
+  props.setProperties(done);
+  Logger.log('Form leads: ' + leads.length + ' new, ' + did.added + ' added');
+}
+
+/** New leads in Meta's tab, as rows for the main tab. `seen` holds the ones copied before. Meta's own test leads are left out. */
+function formLeads_(rows, seen) {
+  var head = rows[0].map(function (h) { return h.trim().toLowerCase(); });
+  ['id', 'created_time', 'full_name', 'phone_number'].forEach(function (n) {
+    if (head.indexOf(n) < 0) throw new Error('the "' + n + '" column is missing in "' + FORMS + '"');
+  });
+  var out = [];
+  rows.slice(1).forEach(function (r) {
+    var at = function (n) { var i = head.indexOf(n); return i < 0 ? '' : String(r[i]).trim(); };
+    var id = at('id');
+    if (!id || seen['lead:' + id] || /test lead: dummy data/i.test(at('full_name') + at('phone_number'))) return;
+    var when = new Date(at('created_time'));
+    if (isNaN(when.getTime())) when = new Date();
+    // "A2_Kirti-Kashmir-Chalein_FORM" means nothing to a caller.
+    var ad = at('ad_name').replace(/^[A-Z]\d?[_ ]/, '').replace(/[_ ]FORM$/i, '').replace(/[-_]+/g, ' ').trim();
+    out.push({
+      id: id,
+      row: {
+        'Date messaged': new Date(when.getTime() + 5.5 * 3600000).toISOString().slice(0, 10),
+        'Name': at('full_name') || 'No name (ad form)',
+        'Instagram link': 'Ad form',
+        'Question asked': 'Filled the form on our ad',
+        'Number given': ten_(at('phone_number')) || at('phone_number').replace(/^p:/, ''),
+        'Came from': 'Ad form' + (ad ? ': ' + ad : ''),
+      },
+    });
+  });
+  return out;
 }
 
 function ask_(body) {
