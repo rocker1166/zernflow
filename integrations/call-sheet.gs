@@ -6,7 +6,7 @@
  * Status right while the team types (onEdit). It never changes Response, Call Date, Call Time, Probability or Next Step.
  *
  * Source of truth: integrations/call-sheet.gs in ZernFlow. KEY is ZernFlow's CALL_SHEET_KEY; it opens nothing else.
- * After changing this: paste it here and save. Run "setup" once in a new sheet.
+ * After changing this: paste it here and save. Run "setup" once in a new sheet, "format" to tidy the look again.
  *
  * @OnlyCurrentDoc
  */
@@ -278,6 +278,81 @@ function onEdit(e) {
   }
 }
 
+/* ---------------------------------------------------------------- the look, safe to run again */
+
+/** Run by hand: tidies fonts, widths, wrapping and colours on every tab. Stops with an error if any cell's content changed. */
+function format() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(300000);
+  try {
+    var before = contents_();
+    look_();
+    SpreadsheetApp.flush();
+    if (contents_() !== before) throw new Error('a cell changed while formatting: check the version history');
+    Logger.log('Formatted. Every cell reads the same as before.');
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Everything written on the two tabs that hold real data. */
+function contents_() {
+  return JSON.stringify([TAB, FORMS].map(function (name) {
+    var s = SpreadsheetApp.getActive().getSheetByName(name);
+    return s ? [s.getDataRange().getDisplayValues(), s.getDataRange().getFormulas()] : [];
+  }));
+}
+
+/** Only looks. Colours and bold the team put on a cell stay. */
+function look_() {
+  var ss = SpreadsheetApp.getActive();
+  var s = tab_();
+  plain_(s, {
+    'S.No': 45, 'Date messaged': 95, 'Name': 180, 'Instagram link': 190, 'Question asked': 230, 'Number given': 105, 'Status': 120,
+    'Response': 360, 'Call Date': 120, 'Call Time': 100, 'Probability': 85, 'Next call': 95, 'Next Step': 230, 'Came from': 185, 'ZernFlow chat': 130,
+  }, ['Instagram link', 'ZernFlow chat']);
+  var center = find_(s, 'S.No');
+  if (center) s.getRange(1, center, s.getMaxRows(), 1).setHorizontalAlignment('center');
+  s.autoResizeRows(2, Math.max(1, lastRow_(s) - 1));
+
+  var f = ss.getSheetByName(FORMS);
+  if (f && f.getLastColumn()) {
+    // Ids stay, cut short: the script and Meta both need them, a person doesn't.
+    plain_(f, { 'created_time': 175, 'ad_name': 210, 'adset_name': 180, 'campaign_name': 200, 'form_name': 190, 'full_name': 170, 'phone_number': 130 },
+      ['id', 'ad_id', 'adset_id', 'campaign_id', 'form_id']);
+  }
+
+  // Light stripes on the two views, only where there is a line to read.
+  [[TODO, 8, 'D'], [DAYS, 4, '']].forEach(function (x) {
+    var v = ss.getSheetByName(x[0]);
+    if (!v) return;
+    var n = v.getMaxRows() - x[1] + 1;
+    var rules = !x[2] ? [] : STATUSES.map(function (st) {
+      return SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(st[0]).setBackground(st[1])
+        .setRanges([v.getRange(x[2] + x[1] + ':' + x[2] + v.getMaxRows())]).build();
+    });
+    rules.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($A' + x[1] + '<>"",ISODD(ROW()))')
+      .setBackground('#f3f6fa').setRanges([v.getRange(x[1], 1, n, v.getMaxColumns())]).build());
+    v.setConditionalFormatRules(rules);
+    v.getRange(x[1] - 1, 1, 1, v.getMaxColumns()).setVerticalAlignment('middle');
+  });
+}
+
+/** One font, everything at the top left, notes wrapped, links cut short, a clear header that stays in view. */
+function plain_(s, widths, short) {
+  var cols = s.getLastColumn();
+  s.getRange(1, 1, s.getMaxRows(), cols).setFontFamily('Calibri').setFontSize(10).setVerticalAlignment('top').setHorizontalAlignment('left').setWrap(true);
+  short.forEach(function (name) {
+    var c = find_(s, name);
+    if (c) s.getRange(2, c, s.getMaxRows() - 1, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+  });
+  var names = s.getRange(1, 1, 1, cols).getDisplayValues()[0];
+  names.forEach(function (name, i) { s.setColumnWidth(i + 1, widths[name.trim()] || 110); });
+  head_(s.getRange(1, 1, 1, cols).setFontLine('none').setVerticalAlignment('middle'));
+  s.setRowHeight(1, 30);
+  s.setFrozenRows(1);
+}
+
 /* ---------------------------------------------------------------- one-time upgrade, safe to run again */
 
 function upgrade_() {
@@ -385,6 +460,7 @@ function upgrade_() {
 
   todo_(s);
   days_(s);
+  look_();
   return { made: made, datesFixed: fixed, rows: last - 1 };
 }
 

@@ -113,4 +113,33 @@ describe("the script in the calling sheet", () => {
     s.grid[1][5] = "Booked";
     expect(type(9, "50%")).toBe("Booked");
   });
+
+  it("only touches the look when it formats, and stops if a cell changed", () => {
+    const run = (after: string) => {
+      const used = new Set<string>();
+      let reads = 0;
+      const allowed = /^(get|set(Font|Vertical|Horizontal|Wrap|Column|Row|Frozen|Background|Conditional|Ranges)|autoResizeRows|new|when|build)/;
+      // Stands in for any sheet, range or rule: every call is noted and returns the same thing again.
+      const any: object = new Proxy({}, {
+        get: (_, name: string) => (..._args: unknown[]) => {
+          used.add(name);
+          if (name === "getDisplayValues") return ++reads && [["S.No", "Name", "Instagram link", used.has("autoResizeRows") ? after : "same"]];
+          if (name === "getFormulas") return [[""]];
+          if (/^get(Max|Last)/.test(name)) return 4;
+          return any;
+        },
+      });
+      const lock = { waitLock() {}, releaseLock() {} };
+      const ctx = vm.createContext({
+        LockService: { getScriptLock: () => lock },
+        Logger: { log() {} },
+        SpreadsheetApp: { WrapStrategy: { CLIP: "clip" }, flush() {}, getActive: () => any, newConditionalFormatRule: () => any },
+      });
+      vm.runInContext(readFileSync(new URL("./call-sheet.gs", import.meta.url), "utf8"), ctx);
+      vm.runInContext("format()", ctx);
+      return [...used].filter((n) => !allowed.test(n));
+    };
+    expect(run("same")).toEqual([]);
+    expect(() => run("other")).toThrow(/a cell changed/);
+  });
 });
