@@ -21,7 +21,7 @@ import {
 } from "./chat";
 import { bookingUrl } from "./trip-facts";
 import { finishReply, prepare, review } from "./prepare";
-import { withOutreach } from "./host-reply";
+import { invitedAs, withOutreach } from "./host-reply";
 import { sendItinerary, sentItineraries, type Itinerary, type SendTarget } from "./itinerary";
 import { alertsOn, sendTeamAlert, type AlertInput } from "./team-alert";
 import { postLeadTurn, type LeadTurn } from "./slack-leads";
@@ -126,6 +126,9 @@ export async function runAiJob(
 
   const zernio = createZernioClient(ws.late_api_key_encrypted);
   const chat = toChat(await readChat(zernio, conv.late_conversation_id, channel.late_account_id));
+  // The team invited this creator and is settling the price themselves. Decided before the model reads "2000 for a video" as
+  // someone asking for a trip's price.
+  if (invitedAs(chat) === "creator") return { outcome: "skipped", reason: "a creator the team invited" };
   const botTexts = withOutreach(await automationTexts(supabase, conv.id), chat);
   const now = Date.now();
 

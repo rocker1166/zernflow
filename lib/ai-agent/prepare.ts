@@ -22,7 +22,7 @@ import { whatsappNumber } from "@/lib/profile-link";
 import { numberRule } from "./ask-number";
 import { itineraryRule, loadItineraries, pdfsFor, sendable, withTripLink, type Itinerary } from "./itinerary";
 import { notesText, renderTeamNotes, SIGN_OFF_PLATFORMS, signOffFor, withSignOff, type TeamNote } from "./team-notes";
-import { hostReply, invitedAsHost, isHostAnswer, type HostTexts } from "./host-reply";
+import { hostReply, invitedAs, isHostAnswer, isOutsider, type HostTexts } from "./host-reply";
 
 export const ALLOWED_HOSTS = ["kaafila.club", "instagram.com", "wa.me", "apps.apple.com", "play.google.com"];
 const MIN_CONFIDENCE = 0.6;
@@ -61,7 +61,7 @@ export interface Prepared {
   /** For the fixed host messages: the chat, whether we invited them to host, and the team's own wording if set. */
   chat: ChatLine[];
   invitedHost: boolean;
-  hostTexts: Partial<HostTexts>;
+  hostTexts: Partial<HostTexts> | false;
   platform: string;
   /** Itinerary PDFs that may go out now, and the ones this chat already got. */
   pdfs: Itinerary[];
@@ -98,7 +98,7 @@ export async function prepare(s: ChatSetting): Promise<Prepared> {
   // The trip they named wins over the one the ad or the default picked.
   const tripSlug = otherTrip?.slug ?? trip?.slug ?? "";
   const opening = !!s.opening && !s.followUp;
-  const invitedHost = invitedAsHost(s.chat);
+  const invitedHost = invitedAs(s.chat) === "host";
   const teamBlock = renderTeamNotes(notes, tripKey);
 
   const context = [
@@ -183,20 +183,25 @@ export function attachPdfs(answer: AgentAnswer, p: Prepared): Itinerary[] {
 }
 
 /**
- * What the code adds to the model's answer before the guard sees it. A host or partner on Instagram/Facebook gets the
- * team's fixed message and nothing else; everyone else gets the trip's PDF and our closing line. Returns the PDFs to send.
+ * What the code adds to the model's answer before the guard sees it. Travellers get the trip's PDF and our closing line, a
+ * host on Instagram/Facebook the team's fixed message, and everyone else nothing: the team answers them. Returns the PDFs to send.
  */
 export function finishReply(answer: AgentAnswer, p: Prepared): Itinerary[] {
-  if (SIGN_OFF_PLATFORMS.includes(p.platform) && isHostAnswer(answer, p.invitedHost)) {
-    const step = answer.intent === "greeting" ? "hello" : answer.host_step;
-    answer.reply = p.input.followUp
-      ? []
-      : hostReply(step, p.chat, Boolean(answer.lead.phone) || p.theirPhones.size > 0, p.hostTexts);
-    answer.intent = "partnership";
+  if (isOutsider(answer, p.invitedHost)) {
+    if (answer.intent !== "job" && answer.intent !== "greeting") answer.intent = "partnership";
+    const said = answer.intent === "greeting" ? "hello" : (answer.host_step ?? "none");
+    // Someone we invited to host is a host, whatever they do besides.
+    const step = said === "not_host" && p.invitedHost ? "details" : said;
+    const host = SIGN_OFF_PLATFORMS.includes(p.platform) && isHostAnswer(answer, p.invitedHost) && step !== "not_host";
+    if (answer.intent === "greeting") answer.intent = "partnership";
+    answer.reply =
+      host && p.hostTexts !== false && !p.input.followUp
+        ? hostReply(step, p.chat, Boolean(answer.lead.phone) || p.theirPhones.size > 0, p.hostTexts)
+        : [];
     answer.traveller = false;
-    // The text is the team's own, so nothing in it needs a person's check first; they do take over from here.
+    // Nothing here needs a check before it goes out, but a person has to take over.
     answer.handoff = "callback";
-    answer.handoff_reason ||= "host or partner";
+    answer.handoff_reason ||= host ? "possible host" : answer.intent === "job" ? "asks for work" : "creator or partner";
     answer.missing_fact = "";
     answer.confidence = 1;
     return [];

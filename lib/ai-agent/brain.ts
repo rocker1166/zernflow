@@ -43,8 +43,8 @@ export interface AgentAnswer {
   pdf?: string;
   /** They may travel with us as a customer. False for hosts, creators, partners, job seekers. Missing = true. */
   traveller?: boolean;
-  /** Hosts and partners only: how far the chat is (see host-reply.ts). */
-  host_step?: "hello" | "details" | "none";
+  /** Possible hosts only: how far the chat is; "not_host" for every other partner (see host-reply.ts). */
+  host_step?: "hello" | "details" | "none" | "not_host";
 }
 
 const S = (description?: string) => ({ type: "STRING", ...(description ? { description } : {}) });
@@ -90,9 +90,9 @@ const ANSWER_SCHEMA = {
     },
     host_step: {
       type: "STRING",
-      enum: ["hello", "details", "none"],
+      enum: ["hello", "details", "none", "not_host"],
       description:
-        "Only for intent partnership. hello = a possible host who only greeted us, showed interest or asked about the programme, and told us nothing yet about their trips or community. details = they told us anything about their trips, group, community or page, or they are a creator, agency, hotel or vendor with a proposal. none = they said no, or only 'ok' / 'thanks'. Everyone else: none.",
+        "Only for intent partnership, about people who organise group trips and may host them with us. hello = a possible host who only greeted us, showed interest or asked about the programme, and told us nothing yet about their trips or community. details = they told us anything about the trips they organise or their travel group. not_host = any other partner: a creator or influencer (videos, reels, UGC, promotion, barter, rates), an agency, hotel or vendor. none = they said no, or only 'ok' / 'thanks'. Everyone else: none.",
     },
     pdf: S("Slug of the trip whose itinerary PDF to attach, only when they asked for the itinerary, plan, details or PDF. Else empty."),
     sources: {
@@ -115,7 +115,7 @@ How to work:
 3. If they asked something the facts don't cover, don't guess: say the team will confirm, set handoff "callback" and missing_fact, and follow the channel rule in the context (Instagram/Facebook: ask for their number if the context says to; WhatsApp: we have it, say the team will call them).
 3b. Another trip: if it is in the open trips list, answer from that list (or its full facts if given) and share its link. If it isn't, say we don't have it right now, share the open trips that might suit them with their links, and give our number +91 62396 89033 for anything else.
 4. Follow the voice and the hard rules in the knowledge base exactly.
-5. If they only shared a picture, a reel or an ad with no words, or the message is spam, reply with an empty array.
+5. If they only shared a picture, a reel or an ad with no words, or the message is spam, reply with an empty array. The same for anyone who is not a traveller, and for anyone a team note says not to message.
 6. Fill lead only from what they wrote. Never invent a name or number.
 7. Every fact in the reply must be in "sources" with its line. No line, no fact: no guesses about other travellers, numbers, safety or comfort. Warmth comes from tone, not from extra claims.`;
 

@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
 import type { AgentAnswer } from "./brain";
 import { leadType } from "./lead-type";
+import { isTraveller } from "./prepare";
 import { chatLink, esc, slackOn, slackPost } from "./slack";
 
 type Db = SupabaseClient<Database>;
@@ -55,6 +56,14 @@ export function leadCard(t: LeadTurn): string {
     t.tripName ? `*Trip:* ${esc(t.tripName)}` : "",
     t.adTitle ? `*Ad:* ${esc(t.adTitle)}` : "",
   ].filter(Boolean);
+  if (!isTraveller(a)) {
+    // Not a lead: no ping, but the agent leaves these to the team, so they have to know.
+    return [
+      `*Not a traveller: ${who}* on ${t.platform}, ${esc(a.handoff_reason || "see the chat")}. Please answer them yourself.`,
+      `*Number:* ${phone ? esc(phone) : "not shared yet"}`,
+      `<${chatLink(t.conversationId)}|Open the chat in ZernFlow>`,
+    ].join("\n");
+  }
   const type = leadType(a.stage, a.handoff !== "none" || !!a.lead.phone);
   const ping = a.handoff !== "none" ? "<!here> " : "";
   return [
@@ -90,7 +99,7 @@ export async function postLeadTurn(db: Db, t: LeadTurn): Promise<void> {
     if (!thread) {
       thread = await slackPost({ text: leadCard(t) });
       if (thread) await db.from("conversations").update({ slack_thread_ts: thread }).eq("id", t.conversationId);
-    } else if (t.answer.handoff !== "none") {
+    } else if (t.answer.handoff !== "none" && isTraveller(t.answer)) {
       // Already a lead, now needs the team: say so in the channel too, not only inside the thread.
       await slackPost({ text: leadCard(t), threadTs: thread, broadcast: true });
     }

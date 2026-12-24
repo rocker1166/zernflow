@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { finishReply, prepare, review } from "../lib/ai-agent/prepare";
 import { askBrain } from "../lib/ai-agent/brain";
-import { withOutreach } from "../lib/ai-agent/host-reply";
+import { invitedAs, withOutreach } from "../lib/ai-agent/host-reply";
 import { decideReply, type ChatLine } from "../lib/ai-agent/chat";
 import { alertText } from "../lib/ai-agent/team-alert";
 
@@ -45,6 +45,10 @@ async function main() {
   for (const c of tests.cases.filter((x) => !filter || x.name.includes(filter))) {
     const now = Date.now();
     const chat = toLines(c, now);
+    if (invitedAs(chat) === "creator") {
+      console.log(`\n=== ${c.name}  (a creator the team invited: the agent stays out)\n  -> guard: ok`);
+      continue;
+    }
     const d = decideReply(chat, withOutreach(new Set(), chat), now);
     const platform = c.platform ?? "instagram";
     const p = await prepare({

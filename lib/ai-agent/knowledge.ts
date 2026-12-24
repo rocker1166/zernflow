@@ -18,8 +18,8 @@ export interface Routing {
   messageWords?: Record<string, string>;
   /** Closing line per platform, added by the code to every reply there (see team-notes.ts). */
   signOff?: Record<string, string>;
-  /** Replaces the fixed messages hosts get (see host-reply.ts). */
-  hostReplies?: { details?: string; hello?: string; thanks?: string };
+  /** Replaces the fixed messages hosts get (see host-reply.ts); false = hosts get no answer either, like every other partner. */
+  hostReplies?: false | { details?: string; hello?: string; thanks?: string };
 }
 
 export interface TripKnowledge {

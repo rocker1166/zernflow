@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAnswer } from "./brain";
 import { decideReply, type ChatLine } from "./chat";
-import { HOST_TEXTS, hostReply, invitedAsHost, isHostAnswer, withOutreach } from "./host-reply";
+import { HOST_TEXTS, hostReply, invitedAs, isHostAnswer, isOutsider, withOutreach } from "./host-reply";
 import { finishReply, review, type Prepared } from "./prepare";
 
 const NOW = Date.parse("2026-12-23T10:00:00Z");
@@ -38,8 +38,8 @@ describe("the fixed messages to hosts", () => {
 
 describe("who is a host", () => {
   it("anyone we invited who only says hello, but not when they ask for a trip", () => {
-    expect(invitedAsHost(chat(["us", INVITE], ["them", "Hello"]))).toBe(true);
-    expect(invitedAsHost(chat(["them", "Hello"]))).toBe(false);
+    expect(invitedAs(chat(["us", INVITE], ["them", "Hello"]))).toBe("host");
+    expect(invitedAs(chat(["them", "Hello"]))).toBeNull();
     expect(isHostAnswer({ intent: "greeting" }, true)).toBe(true);
     expect(isHostAnswer({ intent: "price" }, true)).toBe(false);
     expect(isHostAnswer({ intent: "greeting" }, false)).toBe(false);
@@ -51,6 +51,35 @@ describe("who is a host", () => {
     const quick = chat(["us", INVITE], ["them", "Hello"]);
     expect(decideReply(quick, new Set(), NOW).answer).toBe(false);
     expect(decideReply(quick, withOutreach(new Set(), quick), NOW).answer).toBe(true);
+  });
+});
+
+describe("only travellers get an answer", () => {
+  const UGC = "Hey We’re reaching out from Kaafila, a travel app that helps people discover and book group trips. We’d love to collaborate with you on a paid UGC project.";
+  const TRAVEL_HOST = "Hi! Greetings from Team Kaafila! We’d love to explore a potential collaboration with you as a Travel Host at Kaafila.";
+  const CONTENT = "Hi! Greetings from Team Kaafila! We’d love to invite you to be a part of the Kaafila Content Purchase programme.";
+
+  it("tells an invited creator from an invited host; the newest invitation counts", () => {
+    expect(invitedAs(chat(["us", UGC], ["them", "My charges would be 2000"]))).toBe("creator");
+    expect(invitedAs(chat(["us", CONTENT], ["them", "Hi"]))).toBe("creator");
+    expect(invitedAs(chat(["us", TRAVEL_HOST], ["them", "Can we discuss further"]))).toBe("host");
+    expect(invitedAs(chat(["us", UGC], ["us", INVITE], ["them", "Hello"]))).toBe("host");
+    expect(invitedAs(chat(["us", INVITE], ["us", UGC], ["them", "Hello"]))).toBe("creator");
+  });
+
+  it("never mistakes our answers to travellers, or their own words, for an invitation", () => {
+    expect(invitedAs(chat(["them", "Hi"], ["us", "Hey! Thanks for reaching out. Your host Kirti is a travel creator."]))).toBeNull();
+    expect(invitedAs(chat(["them", "We’re reaching out for a UGC collaboration"]))).toBeNull();
+  });
+
+  it("creators, partners and job seekers are not travellers; a customer with a problem always is", () => {
+    expect(isOutsider({ intent: "partnership", traveller: false }, false)).toBe(true);
+    expect(isOutsider({ intent: "job", traveller: false }, false)).toBe(true);
+    expect(isOutsider({ intent: "price", traveller: false }, false)).toBe(true);
+    expect(isOutsider({ intent: "price", traveller: true }, true)).toBe(false);
+    expect(isOutsider({ intent: "greeting", traveller: true }, false)).toBe(false);
+    expect(isOutsider({ intent: "complaint", traveller: false }, false)).toBe(false);
+    expect(isOutsider({ intent: "existing_booking", traveller: false }, false)).toBe(false);
   });
 });
 
@@ -79,6 +108,29 @@ describe("finishReply", () => {
     const a = answer({ intent: "greeting", host_step: "none" });
     finishReply(a, prepared());
     expect(a.reply).toEqual([HOST_TEXTS.hello]);
+  });
+
+  it("a creator, a job seeker, or any partner on WhatsApp gets nothing, and the team is told", () => {
+    const creator = answer({ host_step: "not_host" });
+    expect(finishReply(creator, prepared({ invitedHost: false }))).toEqual([]);
+    expect(creator.reply).toEqual([]);
+    expect(creator.handoff).toBe("callback");
+    const job = answer({ intent: "job", host_step: "none" });
+    finishReply(job, prepared({ invitedHost: false }));
+    expect(job.reply).toEqual([]);
+    expect(job.intent).toBe("job");
+    const wa = answer({ host_step: "details" });
+    finishReply(wa, prepared({ platform: "whatsapp" }));
+    expect(wa.reply).toEqual([]);
+  });
+
+  it("someone we invited to host stays a host, and hostReplies: false silences hosts too", () => {
+    const a = answer({ host_step: "not_host" });
+    finishReply(a, prepared());
+    expect(a.reply).toEqual([HOST_TEXTS.details]);
+    const off = answer();
+    finishReply(off, prepared({ hostTexts: false }));
+    expect(off.reply).toEqual([]);
   });
 
   it("no day-later nudge to hosts, and travellers keep the closing line", () => {
